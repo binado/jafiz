@@ -13,14 +13,9 @@ import numpy as np
 
 from . import _jax
 from ._atomic import atomic_write
-from ._digest import (
-    NUMPY_SCALAR_DTYPES,
-    NUMPY_SCALAR_TYPES,
-    Hasher,
-    encode_utf8,
-    is_jax_array,
-)
+from ._digest import Hasher
 from ._errors import DigestMismatchError, StorageFormatError, ThunkError, ValueTypeError
+from ._values import encode_utf8, is_numpy_scalar, numpy_scalar_dtype
 
 FORMAT_VERSION = 1
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -193,12 +188,12 @@ def _write_node(
         hasher.feed_numpy_array(value, path)
         _write_array(parent, name, value)
         return
-    if tp in NUMPY_SCALAR_TYPES:
+    if is_numpy_scalar(value):
         hasher.feed_numpy_scalar(value)
         ds = parent.create_dataset(name, data=value)
         ds.attrs["numpy_scalar_dtype"] = value.dtype.char
         return
-    if is_jax_array(value):
+    if _jax.is_array(value):
         data, implementation = _jax.to_host(value, path)
         hasher.feed_jax_host(data, implementation)
         ds = parent.create_dataset(name, data=data)
@@ -250,10 +245,7 @@ def _read_node(obj: Any, where: str, hasher: Hasher) -> tuple[Any, bool]:
                 raise StorageFormatError(f"{where}: unsupported jax_kind {kind!r}")
             if kind == "prng_key":
                 impl = _attr(obj, "jax_impl", where)
-                if not isinstance(impl, str) or impl not in _jax.KEY_SHAPES:
-                    raise StorageFormatError(
-                        f"{where}: unsupported PRNG implementation {impl!r}"
-                    )
+                _jax.validate_key_implementation(impl, where)
             else:
                 if "jax_impl" in obj.attrs:
                     raise StorageFormatError(
@@ -267,28 +259,14 @@ def _read_node(obj: Any, where: str, hasher: Hasher) -> tuple[Any, bool]:
             if obj.shape is None:
                 raise StorageFormatError(f"{where}: invalid JAX shape")
             data = np.asarray(obj[()])
-            if impl is not None:
-                key_shape = _jax.KEY_SHAPES[impl]
-                if (
-                    data.dtype != np.dtype("uint32")
-                    or data.ndim < len(key_shape)
-                    or data.shape[-len(key_shape) :] != key_shape
-                ):
-                    raise StorageFormatError(
-                        f"{where}: malformed PRNG key payload; "
-                        f"expected uint32 with trailing shape {key_shape}"
-                    )
-            elif data.dtype not in _jax.NUMERIC_DTYPES:
-                raise StorageFormatError(
-                    f"{where}: unsupported JAX payload dtype {data.dtype}"
-                )
+            _jax.validate_host(data, kind, impl, where)
             hasher.feed_jax_host(data, impl)
             return _JaxHost(data, kind, impl, where), True
         if "jax_impl" in obj.attrs:
             raise StorageFormatError(f"{where}: missing jax_kind attribute")
         if "numpy_scalar_dtype" in obj.attrs:
             code = _attr(obj, "numpy_scalar_dtype", where)
-            dtype = NUMPY_SCALAR_DTYPES.get(code) if isinstance(code, str) else None
+            dtype = numpy_scalar_dtype(code) if isinstance(code, str) else None
             if dtype is None or obj.shape != () or obj.dtype.newbyteorder("=") != dtype:
                 raise StorageFormatError(f"{where}: malformed NumPy scalar dataset")
             value = np.asarray(obj[()], dtype=dtype)[()]

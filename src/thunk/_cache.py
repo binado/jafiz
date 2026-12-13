@@ -14,6 +14,7 @@ from typing import Any, Protocol, overload
 from . import _digest, _storage
 from ._atomic import PathLike
 from ._errors import StorageFormatError
+from ._values import validate_result
 
 _SAFE_VERSION = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 _ENTRY_FILENAME = re.compile(r"^[0-9a-f]{64}\.h5$")
@@ -256,7 +257,7 @@ class CachedFunction[**P, R]:
         kwargs: dict[str, Any],
     ) -> R:
         result = self._function(*args, **kwargs)
-        _digest.validate_result(result)
+        validate_result(result)
         self._check_directory_links()
         self._version_dir.mkdir(parents=True, exist_ok=True)
         _storage.write_entry(entry_path, result, entry_path.stem)

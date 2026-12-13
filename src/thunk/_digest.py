@@ -1,10 +1,9 @@
-"""Recursive length-framed SHA-256 hashing and runtime value validation."""
+"""Recursive length-framed SHA-256 hashing of runtime values."""
 
 import dataclasses
 import hashlib
 import math
 import struct
-import sys
 from collections.abc import Mapping
 from typing import Any
 
@@ -12,24 +11,9 @@ import numpy as np
 
 from . import _jax
 from ._errors import ValueTypeError
+from ._values import encode_utf8, is_numpy_scalar, validate_array
 
-ARRAY_KINDS = frozenset("biufcUS")
-NUMPY_SCALAR_DTYPES = {code: np.dtype(code) for code in "?bBhHiIlLqQefdgFDG"}
-NUMPY_SCALAR_TYPES = frozenset(dtype.type for dtype in NUMPY_SCALAR_DTYPES.values())
-
-
-def encode_utf8(value: str, path: str) -> bytes:
-    """Encode a Python string as strict UTF-8, rejecting lone surrogates."""
-    try:
-        return value.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise ValueTypeError(f"{path}: string is not valid UTF-8") from exc
-
-
-def is_jax_array(value: Any) -> bool:
-    """Check for jax.Array without importing JAX."""
-    jax = sys.modules.get("jax")
-    return jax is not None and isinstance(value, jax.Array)
+__all__ = ["Hasher", "digest_arguments", "digest_value"]
 
 
 class Hasher:
@@ -80,8 +64,7 @@ class Hasher:
             self._h.update(memoryview(arr.reshape(-1).view(np.uint8)))
 
     def feed_numpy_array(self, value: np.ndarray, path: str) -> None:
-        if value.dtype.kind not in ARRAY_KINDS:
-            raise ValueTypeError(f"{path}: unsupported array dtype {value.dtype}")
+        validate_array(value, path)
         self._tag(b"A")
         self._feed_array_payload(value)
 
@@ -162,10 +145,10 @@ class Hasher:
         if tp is np.ndarray:
             self.feed_numpy_array(value, path)
             return
-        if tp in NUMPY_SCALAR_TYPES:
+        if is_numpy_scalar(value):
             self.feed_numpy_scalar(value)
             return
-        if is_jax_array(value):
+        if _jax.is_array(value):
             data, implementation = _jax.to_host(value, path)
             self.feed_jax_host(data, implementation)
             return
@@ -259,44 +242,3 @@ def digest_value(
     hasher = Hasher()
     hasher.feed(value, path, allow_dataclass=allow_dataclass)
     return hasher.hexdigest()
-
-
-def validate_result(
-    value: Any, path: str = "result", stack: tuple[int, ...] = ()
-) -> None:
-    """Validate a result value without copying arrays or transferring JAX devices."""
-    if value is None:
-        return
-    tp = type(value)
-    if tp in (bool, int, float) or tp in NUMPY_SCALAR_TYPES:
-        return
-    if tp is str:
-        encode_utf8(value, path)
-        return
-    if tp is np.ndarray:
-        if value.dtype.kind not in ARRAY_KINDS:
-            raise ValueTypeError(f"{path}: unsupported array dtype {value.dtype}")
-        return
-    if is_jax_array(value):
-        _jax.validate(value, path)
-        return
-    if tp is list or tp is tuple:
-        if id(value) in stack:
-            raise ValueTypeError(f"{path}: cycle in runtime value")
-        next_stack = (*stack, id(value))
-        for i, item in enumerate(value):
-            validate_result(item, f"{path}[{i}]", next_stack)
-        return
-    if tp is dict:
-        if id(value) in stack:
-            raise ValueTypeError(f"{path}: cycle in runtime value")
-        next_stack = (*stack, id(value))
-        for k, item in value.items():
-            if type(k) is not str:
-                raise ValueTypeError(f"{path}.<key>: expected str, got {k!r}")
-            encode_utf8(k, f"{path}.<key>")
-            validate_result(item, f"{path}[{k!r}]", next_stack)
-        return
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        raise ValueTypeError(f"{path}: dataclass outputs are not supported")
-    raise ValueTypeError(f"{path}: unsupported value type {tp.__name__}")
