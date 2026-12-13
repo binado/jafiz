@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import thunk
-from thunk import _atomic, _digest, _storage
+from thunk import _atomic, _digest
 
 
 @dataclass(frozen=True)
@@ -510,7 +510,7 @@ def test_failures_preserve_existing_entries(
     def fail_write(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("write failed")
 
-    monkeypatch.setattr(_storage, "_write_node", fail_write)
+    monkeypatch.setattr(h5py.Group, "create_group", fail_write)
     with pytest.raises(RuntimeError, match="write failed"):
         f.refresh(1)
     assert path.read_bytes() == original
