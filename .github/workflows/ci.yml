@@ -64,6 +64,17 @@ jobs:
       - run: uv sync --no-dev --group test --extra jax --locked
       - run: uv run --no-sync pytest
 
+  docs:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --no-dev --group docs --locked
+      - run: uv run --no-sync sphinx-build -E -a -b html -W --keep-going docs docs/_build/html
+
   build:
     name: Build package
     runs-on: ubuntu-latest

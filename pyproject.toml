@@ -32,6 +32,7 @@ classifiers = [
 Homepage = "https://github.com/binado/thunk"
 Repository = "https://github.com/binado/thunk.git"
 Issues = "https://github.com/binado/thunk/issues"
+Documentation = "https://thunk.readthedocs.io/en/latest/"
 
 [project.optional-dependencies]
 jax = [
@@ -53,6 +54,10 @@ dev = [
 ]
 test = [
     "pytest>=9.1.1",
+]
+docs = [
+    "pydata-sphinx-theme>=0.21.0",
+    "sphinx>=8.2",
 ]
 
 [tool.pytest.ini_options]

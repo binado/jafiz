@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Sphinx documentation published to Read the Docs (`.readthedocs.yaml`,
+  `docs/`), with a `docs` dependency group, `just docs build|open`, and a CI
+  job that builds the docs with warnings as errors. Docstrings on `cache`,
+  `CachedFunction`, and the exception hierarchy were expanded for the API
+  reference.
+
 ### Changed
 
 - **Breaking:** Refactored `thunk` around persistent disk memoization with

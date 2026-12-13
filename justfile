@@ -1,3 +1,5 @@
+mod docs
+
 default:
     @just --list
 

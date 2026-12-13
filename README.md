@@ -2,6 +2,9 @@
 
 Persistent disk memoization for scientific Python functions.
 
+Full user guides and the API reference are available on
+[Read the Docs](https://thunk.readthedocs.io/en/latest/).
+
 ## Installation
 
 ```console
@@ -226,6 +229,7 @@ just fmt        # uv run ruff check --fix . && uv run ruff format .
 just lint       # uv run ruff check .
 just typecheck  # uv run ty check
 just test       # uv run pytest
+just docs build # build Sphinx documentation (warnings are errors)
 just hooks      # uv run prek run --all-files
 just check      # full validation, tests, and package build
 ```
