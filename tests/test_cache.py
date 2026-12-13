@@ -1,308 +1,629 @@
-from collections.abc import Callable
+from __future__ import annotations
+
+import functools
+import inspect
+import os
+import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Any
 
 import h5py
 import numpy as np
 import pytest
-from test_fresh_process import run_fresh
 
 import thunk
-from thunk import _atomic, _persistence
+from thunk import _atomic, _digest, _storage
 
 
-def test_interfaces_share_entries_and_refresh(tmp_path: Path) -> None:
-    calls = []
-
-    def f(
-        x: np.ndarray, /, *, scale: int = 2, chunk: Annotated[int, thunk.Skip()] = 10
-    ) -> tuple[np.ndarray, int]:
-        calls.append(chunk)
-        return x * scale, scale
-
-    p = thunk.fn(f)
-    x = np.arange(3)
-    inputs, opts = p.flatten(x)
-    wrapped = thunk.cache(f, outdir=tmp_path / "project/v1")
-    assert wrapped.__wrapped__ is f  # ty: ignore[unresolved-attribute]
-    assert not list(tmp_path.iterdir())
-    np.testing.assert_array_equal(wrapped(x)[0], x * 2)
-    result = p.cached(
-        inputs, opts, outdir=tmp_path / "project/v1", skipped={"chunk": 20}
-    )
-    np.testing.assert_array_equal(result[0], x * 2)
-    assert result[1] == 2
-    assert calls == [10]
-    forced = thunk.cache(f, outdir=tmp_path / "project/v1", refresh=True)
-    forced(x, chunk=30)
-    forced(x, chunk=40)
-    assert calls == [10, 30, 40]
-    wrapped(x, scale=3)
-    x[0] = 99
-    wrapped(x)
-    assert len(calls) == 5
+@dataclass(frozen=True)
+class Config:
+    scale: float
+    tags: tuple[str, ...]
 
 
-def test_output_directories_and_none(
+def test_decorator_forms_and_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls = []
     monkeypatch.chdir(tmp_path)
+    calls: list[int] = []
 
-    def f() -> None:
-        calls.append(1)
+    @thunk.cache
+    def bare(x: int) -> int:
+        """Bare docstring."""
+        calls.append(x)
+        return x * 2
 
-    for outdir in ("relative/v1", tmp_path / "absolute/v1"):
-        wrapped = thunk.cache(f, outdir=outdir)
-        assert wrapped() is None
-        assert thunk.fn(f).cached({}, {}, outdir=outdir) is None
-        assert len(list(Path(outdir).glob("*.h5"))) == 1
-    assert len(calls) == 2
+    @thunk.cache()
+    def empty_parens(x: int) -> int:
+        return x * 3
+
+    @thunk.cache(directory="results", version="2", ignore=("verbose",))
+    def configured(x: int, *, verbose: bool = False) -> int:
+        return x + 1
+
+    def plain(x: int) -> int:
+        return x - 1
+
+    wrapped = thunk.cache(plain, directory=tmp_path / "wrapped", version="v1")
+
+    for fn in (bare, empty_parens, configured, wrapped):
+        assert isinstance(fn, thunk.CachedFunction)
+
+    assert bare.__name__ == "bare"
+    assert bare.__doc__ == "Bare docstring."
+    assert bare.__wrapped__ is not bare
+    assert wrapped.__wrapped__ is plain
+    assert list(inspect.signature(configured).parameters) == ["x", "verbose"]
+    assert "bare" in repr(bare)
+
+    assert bare(4) == 8
+    assert bare(4) == 8
+    assert calls == [4]
+    assert bare.path(4).parts[:3] == (
+        ".thunk",
+        f"{bare.__module__}.{bare.__qualname__}",
+        "1",
+    )
+    assert empty_parens(4) == 12
+    assert configured(4, verbose=True) == 5
+    assert configured(4, verbose=False) == 5
+    assert wrapped(4) == 3
+    assert wrapped.path(4).parts[-3:] == (
+        f"{wrapped.__module__}.{wrapped.__qualname__}",
+        "v1",
+        wrapped.path(4).name,
+    )
+
+    # Reusable configured decorator with a generator passed to ignore.
+    shared = thunk.cache(directory=tmp_path / "shared", ignore=(k for k in ["debug"]))
+
+    @shared
+    def first(x: int, debug: bool = False) -> int:
+        return x + 10
+
+    @shared
+    def second(x: int, debug: bool = False) -> int:
+        return x + 20
+
+    assert first(1, debug=False) == 11
+    assert first(1, debug=True) == 11
+    assert second(1, debug=False) == 21
+    assert second(1, debug=True) == 21
 
 
-def test_outdir_is_required() -> None:
-    def f() -> int:
-        raise AssertionError("executed")
+def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
+    seen: list[tuple[Any, ...]] = []
 
-    with pytest.raises(TypeError, match="outdir"):
-        thunk.cache(f)  # ty: ignore[missing-argument]
-    with pytest.raises(TypeError, match="outdir"):
-        thunk.fn(f).cached({}, {})  # ty: ignore[missing-argument]
-
-
-def test_function_arguments_do_not_collide(tmp_path: Path) -> None:
-    def f(
-        x: str,
+    @thunk.cache(directory=tmp_path, ignore=("workers", "logger"))
+    def compute(
+        x: int,
+        y: int = 2,
         /,
-        outdir: str,
-        *,
+        z: int = 3,
+        *extra: int,
+        workers: int = 4,
+        logger: object = None,
+        **opts: int,
+    ) -> tuple[int, tuple[int, ...], dict[str, int]]:
+        seen.append((x, y, z, extra, workers, logger, opts))
+        return x + y + z, extra, opts
+
+    sentinel = object()
+    assert compute(1, 2, 3, workers=8, logger=sentinel) == (6, (), {})
+    assert seen[-1][4] == 8
+    assert seen[-1][5] is sentinel  # ignored parameter reaches body unchanged
+
+    # Equivalent bindings and different ignored values all hit.
+    assert compute(1) == (6, (), {})
+    assert compute(1, 2) == (6, (), {})
+    assert compute(1, 2, z=3, workers=1, logger=object()) == (6, (), {})
+    assert len(seen) == 1
+
+    # Variadic args and kwargs order distinguish entries.
+    assert compute(1, 2, 3, 4, 5) == (6, (4, 5), {})
+    assert compute(1, 2, 3, a=1, b=2) == (6, (), {"a": 1, "b": 2})
+    assert compute(1, 2, 3, b=2, a=1) == (6, (), {"b": 2, "a": 1})
+    assert len(seen) == 4
+
+    # Ignoring variadic parameters works as whole parameters.
+    vcalls = 0
+
+    @thunk.cache(directory=tmp_path, ignore=("args", "kwargs"))
+    def var_ignored(x: int, *args: object, **kwargs: object) -> int:
+        nonlocal vcalls
+        vcalls += 1
+        return x
+
+    assert var_ignored(1, object(), bad=object()) == 1
+    assert var_ignored(1, 2, 3, other=4) == 1
+    assert vcalls == 1
+
+
+def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None:
+    calls = 0
+
+    @thunk.cache(directory=tmp_path)
+    def run(x: Any, cfg: Any = None) -> int:
+        nonlocal calls
+        calls += 1
+        return calls
+
+    arr = np.arange(6, dtype=np.int32).reshape(2, 3)
+    first = run(arr, Config(1.0, ("a",)))
+    assert first == 1
+
+    # Equivalent layout and byte order hit.
+    assert run(np.asfortranarray(arr), Config(1.0, ("a",))) == 1
+    assert run(arr.astype(">i4"), Config(1.0, ("a",))) == 1
+    assert calls == 1
+
+    # Changing element, dtype, shape, or dataclass field misses.
+    assert run(arr + 1, Config(1.0, ("a",))) == 2
+    assert run(arr.astype(np.int64), Config(1.0, ("a",))) == 3
+    assert run(arr.reshape(3, 2), Config(1.0, ("a",))) == 4
+    assert run(arr, Config(2.0, ("a",))) == 5
+    arr[0, 0] = 99
+    assert run(arr, Config(1.0, ("a",))) == 6
+
+    # Different version misses; different function namespace misses.
+    @thunk.cache(directory=tmp_path, version="2")
+    def run_v2(x: Any, cfg: Any = None) -> int:
+        return 99
+
+    same_name_v2 = thunk.cache(run.__wrapped__, directory=tmp_path, version="2")
+    assert same_name_v2(arr, Config(1.0, ("a",))) == 7
+    assert run_v2(arr, Config(1.0, ("a",))) == 99
+
+
+def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> None:
+    @thunk.cache(directory=tmp_path)
+    def tricky(
+        self: int,
+        directory: str,
+        version: str,
+        ignore: int,
         refresh: bool,
-        skipped: Annotated[int, thunk.Skip()],
-    ) -> str:
-        assert skipped == 7
-        return f"{x}/{outdir}/{refresh}"
+        exists: bool,
+        path: str,
+        clear: bool,
+    ) -> dict[str, Any]:
+        return {
+            "self": self,
+            "directory": directory,
+            "version": version,
+            "ignore": ignore,
+            "refresh": refresh,
+            "exists": exists,
+            "path": path,
+            "clear": clear,
+        }
 
-    wrapped = thunk.cache(f, outdir=tmp_path / "f")
-    assert wrapped("n", outdir="b", refresh=True, skipped=7) == "n/b/True"
-    assert wrapped("n", outdir="b", refresh=True, skipped=8) == "n/b/True"
+    kw = {
+        "self": 1,
+        "directory": "d",
+        "version": "v",
+        "ignore": 2,
+        "refresh": True,
+        "exists": False,
+        "path": "p",
+        "clear": True,
+    }
+    assert tricky(**kw) == kw
+    assert tricky.exists(**kw) is True
+    assert tricky.path(**kw).is_file()
+    assert tricky.refresh(**kw) == kw
+
+
+def test_none_is_a_valid_cached_result(tmp_path: Path) -> None:
+    calls = 0
+
+    @thunk.cache(directory=tmp_path)
+    def side_effect_free(x: int) -> None:
+        nonlocal calls
+        calls += 1
+        return None
+
+    assert side_effect_free(1) is None
+    assert side_effect_free(1) is None
+    assert calls == 1
+
+
+def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
+    calls = 0
+
+    @thunk.cache(directory=tmp_path, ignore=("required_ignored",))
+    def f(x: Any, required_ignored: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return x
+
+    # Populate entry first.
+    assert f(1, "ok") == 1
+    assert calls == 1
+
+    # Invalid call fails even when entry exists.
     with pytest.raises(TypeError):
-        wrapped("n", outdir="b", refresh=True)  # ty: ignore[missing-argument]
+        f(1)  # ty: ignore[missing-argument]
+    with pytest.raises(TypeError):
+        f(1, "ok", extra=3)  # ty: ignore[unknown-argument]
+
+    # Unsupported inputs fail before executing the body.
+    calls = 0
+    with pytest.raises(thunk.ValueTypeError, match=r"x\[0\]:"):
+        f([object()], "ok")
+    assert calls == 0
+
+    # Unsupported output leaves no entry on disk.
+    @thunk.cache(directory=tmp_path)
+    def bad_output(kind: str) -> Any:
+        if kind == "obj":
+            return object()
+        if kind == "dc":
+            return Config(1.0, ())
+        return [1]
+
+    for kind in ("obj", "dc"):
+        with pytest.raises(thunk.ValueTypeError, match="result"):
+            bad_output(kind)
+        assert not bad_output.exists(kind)
+        assert not bad_output.path(kind).exists()
 
 
-def test_validation_on_hit_and_miss(tmp_path: Path) -> None:
-    calls = []
-
-    def f(x: int, skip: Annotated[int, thunk.Skip()]) -> int:
-        calls.append(1)
-        return x
-
-    p = thunk.fn(f)
-    for populated in (False, True):
-        if populated:
-            assert (
-                p.cached({}, {"x": 1}, outdir=tmp_path / "f", skipped={"skip": 2}) == 1
-            )
-        for skipped in (None, {"wrong": 2}):
-            with pytest.raises(TypeError):
-                p.cached({}, {"x": 1}, outdir=tmp_path / "f", skipped=skipped)
-        assert (
-            p.cached({}, {"x": 1.0}, outdir=tmp_path / "f", skipped={"skip": 2}) == 1.0
-        )
-    assert calls == [1, 1]
-
-    def bad(x: int) -> object:
-        raise AssertionError("executed")
-
-    assert thunk.cache(bad, outdir=tmp_path / "f")(1) == 1
-
-
-def test_cache_metadata_and_schema(tmp_path: Path) -> None:
-    calls = []
-
-    def f(x: int) -> int:
-        calls.append(1)
-        return x
-
-    p = thunk.fn(f)
-    path = p.output_path({}, {"x": 1}, base_dir=tmp_path / "f")
-    wrapped = thunk.cache(f, outdir=tmp_path / "f")
-    wrapped(1)
-    original = path.read_bytes()
-    for attr in ("digest", "inputs_digest", "opts_digest", "digest_version"):
-        for value, error in [
-            (None, thunk.StorageFormatError),
-            ("bad", thunk.StorageFormatError),
-            (
-                1 if attr == "digest_version" else "0" * 64,
-                thunk.StorageFormatError
-                if attr == "digest_version"
-                else thunk.DigestMismatchError,
-            ),
-        ]:
-            path.write_bytes(original)
-            with h5py.File(path, "r+") as h:
-                del h.attrs[attr]
-                if value is not None:
-                    h.attrs[attr] = value
-            with pytest.raises(error):
-                wrapped(1)
-    path.write_bytes(original)
-
-    def other(x: int) -> str:
-        raise AssertionError("executed")
-
-    assert thunk.cache(other, outdir=tmp_path / "f")(1) == 1
-    path.write_text("not HDF5")
-    with pytest.raises(thunk.StorageFormatError):
-        wrapped(1)
-    path.unlink()
-    path.mkdir()
-    with pytest.raises(IsADirectoryError):
-        wrapped(1)
-    assert calls == [1]
-
-
-def test_failures_preserve_entries(
+def test_path_exists_refresh_and_clear(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    state = "ok"
+    count = 0
 
-    def f() -> int:
-        if state == "raise":
-            raise RuntimeError("failed")
-        if state == "invalid":
-            return object()  # ty: ignore[invalid-return-type]
-        return 1
+    @thunk.cache(directory=tmp_path, version="1")
+    def f(x: int) -> int:
+        nonlocal count
+        count += 1
+        return x * 10 + count
 
-    p = thunk.fn(f)
-    path = p.output_path({}, {}, base_dir=tmp_path / "f")
-    wrapped = thunk.cache(f, outdir=tmp_path / "f", refresh=True)
-    wrapped()
+    def no_fs(*args: object, **kwargs: object) -> None:
+        raise AssertionError("filesystem touched")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "stat", no_fs)
+        m.setattr(Path, "open", no_fs)
+        m.setattr(Path, "mkdir", no_fs)
+        p1 = f.path(1)
+        p2 = f.path(2)
+    assert p1 != p2
+    assert count == 0
+    assert not tmp_path.exists() or not list(tmp_path.iterdir())
+
+    # exists never creates files and returns False on absent/dir, True on any regular file.
+    assert f.exists(1) is False
+    assert count == 0
+    assert not list(tmp_path.iterdir())
+
+    p1.parent.mkdir(parents=True, exist_ok=True)
+    p1.write_text("not even valid hdf5")
+    assert f.exists(1) is True  # does not read or validate contents
+    p1.unlink()
+    p1.mkdir()
+    assert f.exists(1) is False
+    p1.rmdir()
+
+    # Empty clear is a no-op.
+    f.clear()
+
+    # Populate two entries, refresh only one.
+    assert f(1) == 11
+    assert f(2) == 22
+    assert f.refresh(1) == 13
+    assert f(1) == 13
+    assert f(2) == 22  # sibling untouched by refresh
+
+    # Sibling version, sibling function, unrelated files, subdirs, and symlinks survive clear().
+    f_v2 = thunk.cache(f.__wrapped__, directory=tmp_path, version="2")
+    assert f_v2(1) == 14
+
+    @thunk.cache(directory=tmp_path, version="1")
+    def sibling(x: int) -> int:
+        return x
+
+    assert sibling(1) == 1
+
+    ver_dir = p1.parent
+    unrelated_txt = ver_dir / "notes.txt"
+    unrelated_h5 = ver_dir / "custom.h5"
+    subdir = ver_dir / "subdir"
+    outside = tmp_path / "outside.h5"
+    symlink_entry = ver_dir / ("f" * 64 + ".h5")
+    unrelated_txt.write_text("keep")
+    unrelated_h5.write_text("keep")
+    subdir.mkdir()
+    outside.write_text("outside")
+    symlink_entry.symlink_to(outside)
+
+    f.clear()
+    assert not f.exists(1)
+    assert not f.exists(2)
+    assert unrelated_txt.is_file()
+    assert unrelated_h5.is_file()
+    assert subdir.is_dir()
+    assert symlink_entry.is_symlink()
+    assert outside.is_file()
+    assert f_v2.exists(1)
+    assert sibling.exists(1)
+
+    # Clearing again when already empty is a no-op.
+    f.clear()
+
+
+def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / ("0" * 64 + ".h5")
+    victim.write_text("do not delete")
+
+    @thunk.cache(directory=root, version="1")
+    def f(x: int) -> int:
+        return x
+
+    ver_dir = f.path(1).parent
+    ver_dir.parent.mkdir(parents=True)
+    ver_dir.symlink_to(outside)
+
+    with pytest.raises(thunk.StorageFormatError, match="symbolic link"):
+        f.clear()
+    assert victim.is_file()
+
+
+def test_failures_preserve_existing_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mode = "ok"
+
+    @thunk.cache(directory=tmp_path)
+    def f(x: int) -> Any:
+        if mode == "raise":
+            raise RuntimeError("boom")
+        if mode == "bad":
+            return object()
+        return x + 1
+
+    assert f(1) == 2
+    path = f.path(1)
     original = path.read_bytes()
-    for new_state, error in [
-        ("raise", RuntimeError),
-        ("invalid", thunk.ValueTypeError),
-    ]:
-        state = new_state
-        with pytest.raises(error):
-            wrapped()
+
+    for next_mode, err in [("raise", RuntimeError), ("bad", thunk.ValueTypeError)]:
+        mode = next_mode
+        with pytest.raises(err):
+            f.refresh(1)
         assert path.read_bytes() == original
-        with pytest.raises(error):
-            thunk.cache(f, outdir=tmp_path / "missing")()
-        assert not (tmp_path / "missing").exists() or not list(
-            (tmp_path / "missing").iterdir()
-        )
-    state = "ok"
+        assert list(path.parent.iterdir()) == [path]
+
+    mode = "ok"
 
     def fail_publish(temp: Path, dest: Path) -> None:
         raise PermissionError("denied")
 
     monkeypatch.setattr(_atomic, "_publish", fail_publish)
     with pytest.raises(PermissionError):
-        wrapped()
+        f.refresh(1)
+    assert path.read_bytes() == original
+    assert list(path.parent.iterdir()) == [path]
+
+    monkeypatch.undo()
+
+    def fail_write(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("write failed")
+
+    monkeypatch.setattr(_storage, "_write_node", fail_write)
+    with pytest.raises(RuntimeError, match="write failed"):
+        f.refresh(1)
     assert path.read_bytes() == original
     assert list(path.parent.iterdir()) == [path]
 
 
-def test_lookup_permission_error(
+def test_corruption_swapped_files_and_os_errors_do_not_recompute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def f() -> int:
-        raise AssertionError("executed")
+    calls = 0
 
+    @thunk.cache(directory=tmp_path)
+    def f(x: int) -> int:
+        nonlocal calls
+        calls += 1
+        return x * 10
+
+    assert f(1) == 10
+    assert f(2) == 20
+    assert calls == 2
+
+    p1 = f.path(1)
+    p2 = f.path(2)
+    good1 = p1.read_bytes()
+
+    # Swapped file -> DigestMismatchError.
+    shutil.copyfile(p2, p1)
+    with pytest.raises(thunk.DigestMismatchError):
+        f(1)
+
+    # Corrupted payload -> DigestMismatchError.
+    p1.write_bytes(good1)
+    with h5py.File(p1, "r+") as h:
+        h["result"].attrs["value"] = "999"
+    with pytest.raises(thunk.DigestMismatchError):
+        f(1)
+
+    # Unknown format version -> StorageFormatError.
+    p1.write_bytes(good1)
+    with h5py.File(p1, "r+") as h:
+        h.attrs["format_version"] = 99
+    with pytest.raises(thunk.StorageFormatError):
+        f(1)
+
+    # Non-HDF5 bytes -> StorageFormatError.
+    p1.write_text("garbage")
+    with pytest.raises(thunk.StorageFormatError):
+        f(1)
+
+    # Directory at entry path -> IsADirectoryError.
+    p1.unlink()
+    p1.mkdir()
+    with pytest.raises(IsADirectoryError):
+        f(1)
+    p1.rmdir()
+
+    # Non-regular file (FIFO) -> StorageFormatError.
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(p1)
+        with pytest.raises(thunk.StorageFormatError, match="regular file"):
+            f(1)
+        p1.unlink()
+
+    # PermissionError on stat propagates.
     def denied(self: Path, **kwargs: object) -> object:
         raise PermissionError("denied")
 
-    wrapped = thunk.cache(f, outdir=tmp_path / "f")
-    monkeypatch.setattr(Path, "stat", denied)
-    with pytest.raises(PermissionError):
-        wrapped()
+    with monkeypatch.context() as m:
+        m.setattr(Path, "stat", denied)
+        with pytest.raises(PermissionError):
+            f(1)
+
+    # PermissionError on open propagates (not swallowed into StorageFormatError).
+    p1.write_bytes(good1)
+
+    def denied_open(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError("unreadable")
+
+    with monkeypatch.context() as m:
+        m.setattr(h5py, "File", denied_open)
+        with pytest.raises(PermissionError):
+            f(1)
+
+    assert calls == 2  # none of the error cases triggered recomputation
 
 
 def test_digest_computed_once_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def f(x: np.ndarray) -> int:
-        # Deliberately violate the no-mutation contract to expose rehashing.
+    @thunk.cache(directory=tmp_path)
+    def mutates(x: np.ndarray) -> int:
         x[0] = 99
         return 1
 
-    p = thunk.fn(f)
-    x = np.array([1])
-    inputs, opts = p.flatten(x)
-    path = p.output_path(inputs, opts, base_dir=tmp_path / "f")
-    original = _persistence._digests
-    calls = []
+    x = np.array([1, 2])
+    expected_path = mutates.path(x)
+    original = _digest.digest_arguments
+    count = 0
 
-    def counted(inputs, opts):
-        calls.append(1)
-        return original(inputs, opts)
+    def counted(args: Any) -> str:
+        nonlocal count
+        count += 1
+        return original(args)
 
-    monkeypatch.setattr(_persistence, "_digests", counted)
-    p.cached(inputs, opts, outdir=tmp_path / "f")
-    assert calls == [1]
-    with h5py.File(path) as h:
-        assert h.attrs["digest"] == path.stem
-
-
-def test_fresh_process_reuse(tmp_path: Path) -> None:
-    def f(x: int) -> int:
-        return x + 1
-
-    thunk.cache(f, outdir=tmp_path / "f")(1)
-    run_fresh(f"""
-        import thunk
-        def f(x: int) -> int:
-            raise AssertionError("executed")
-        assert thunk.cache(f, outdir={str(tmp_path / "f")!r})(1) == 2
-    """)
+    monkeypatch.setattr(_digest, "digest_arguments", counted)
+    assert mutates(x) == 1
+    assert count == 1
+    assert expected_path.is_file()
+    with h5py.File(expected_path, "r") as h:
+        assert h.attrs["argument_digest"] == expected_path.stem
 
 
-def test_bound_callables_and_partials(tmp_path: Path) -> None:
-    from functools import partial
+def test_unresolved_annotations_are_never_evaluated(tmp_path: Path) -> None:
+    ns: dict[str, Any] = {"__name__": __name__}
+    exec(
+        "from __future__ import annotations\n"
+        "def f(x: NonExistent, y: AlsoMissing = 2) -> Missing:\n"
+        "    return x + y\n",
+        ns,
+    )
+    cached = thunk.cache(ns["f"], directory=tmp_path)
+    assert cached(3) == 5
+    assert cached(3) == 5
 
-    class Scale:
-        def __init__(self, scale: int) -> None:
-            self.scale = scale
+
+def test_decoration_validation_errors(tmp_path: Path) -> None:
+    async def async_fn(x: int) -> int:
+        return x
+
+    def gen_fn(x: int):
+        yield x
+
+    async def async_gen_fn(x: int):
+        yield x
+
+    class Box:
+        def method(self, x: int) -> int:
+            return x
 
         def __call__(self, x: int) -> int:
-            return self.scale * x
+            return x
 
-        def method(self, x: int) -> int:
-            return self.scale + x
+    def sync_fn(x: int) -> int:
+        return x
 
-    instance = Scale(3)
-    cases: list[tuple[str, Callable[..., int], int]] = [
-        ("instance", instance, 6),
-        ("method", instance.method, 5),
-        ("partial", partial(instance.method, x=2), 5),
-    ]
-    for name, target, expected in cases:
-        wrapped = thunk.cache(target, outdir=tmp_path / name)
-        assert wrapped(x=2) == expected
-        assert wrapped(x=2) == expected
+    wrapped_async = functools.wraps(async_fn)(lambda x: x)
+    already = thunk.cache(sync_fn, directory=tmp_path)
 
+    for bad_target in [
+        123,
+        Box,
+        Box(),
+        Box().method,
+        functools.partial(sync_fn, 1),
+        len,
+        already,
+        async_fn,
+        gen_fn,
+        async_gen_fn,
+        wrapped_async,
+    ]:
+        with pytest.raises(TypeError):
+            thunk.cache(bad_target, directory=tmp_path)  # ty: ignore[no-matching-overload]
 
-def test_serialization_failure_is_atomic(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def f() -> int:
-        return 1
+    with pytest.raises(ValueError, match="lambda"):
+        thunk.cache(lambda x: x, directory=tmp_path)
 
-    p = thunk.fn(f)
-    path = p.output_path({}, {}, base_dir=tmp_path / "f")
-    thunk.cache(f, outdir=tmp_path / "f")()
-    original = path.read_bytes()
+    for bad_ver in [
+        "",
+        ".",
+        "..",
+        "../x",
+        "a/b",
+        "a\\b",
+        ".hidden",
+        "-1",
+        "v 1",
+        "a:b",
+    ]:
+        with pytest.raises(ValueError, match="version"):
+            thunk.cache(sync_fn, directory=tmp_path, version=bad_ver)
 
-    def fail_write(*args, **kwargs):
-        raise RuntimeError("serialization failed")
+    for bad_ver_type in [1, True, None]:
+        with pytest.raises(TypeError, match="version"):
+            thunk.cache(sync_fn, directory=tmp_path, version=bad_ver_type)  # ty: ignore[no-matching-overload]
 
-    monkeypatch.setattr(_persistence._hdf5, "write_node", fail_write)
-    for name in ("f", "missing"):
-        with pytest.raises(RuntimeError, match="serialization failed"):
-            thunk.cache(f, outdir=tmp_path / name, refresh=True)()
-    assert path.read_bytes() == original
-    assert list(path.parent.iterdir()) == [path]
-    assert not (tmp_path / "missing").exists() or not list(
-        (tmp_path / "missing").iterdir()
-    )
+    with pytest.raises(TypeError, match="ignore"):
+        thunk.cache(sync_fn, directory=tmp_path, ignore="x")
+    with pytest.raises(TypeError, match="ignore"):
+        thunk.cache(sync_fn, directory=tmp_path, ignore=[1])  # ty: ignore[no-matching-overload]
+    with pytest.raises(ValueError, match="missing"):
+        thunk.cache(sync_fn, directory=tmp_path, ignore=("missing",))
+
+    for bad_dir in ["", "bad\x00dir"]:
+        with pytest.raises(ValueError, match="directory"):
+            thunk.cache(sync_fn, directory=bad_dir)
+    with pytest.raises(TypeError, match="directory"):
+        thunk.cache(sync_fn, directory=123)  # ty: ignore[no-matching-overload]
+
+    def tampered(x: int) -> int:
+        return x
+
+    tampered.__qualname__ = "../escape"
+    with pytest.raises(ValueError, match="__qualname__"):
+        thunk.cache(tampered, directory=tmp_path)
+
+    def tampered_mod(x: int) -> int:
+        return x
+
+    tampered_mod.__module__ = "../escape"
+    with pytest.raises(ValueError, match="__module__"):
+        thunk.cache(tampered_mod, directory=tmp_path)

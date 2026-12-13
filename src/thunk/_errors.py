@@ -2,36 +2,16 @@
 
 
 class ThunkError(Exception):
-    """Base class for every error raised deliberately by thunk."""
-
-
-class SpecError(ThunkError, TypeError):
-    """A callable or annotation cannot be compiled into a persistence spec."""
+    """Base class for runtime errors raised deliberately by thunk."""
 
 
 class ValueTypeError(ThunkError, TypeError):
-    """A runtime value violates a storage contract."""
-
-
-class SchemaMismatchError(ThunkError, ValueError):
-    """Stored names, roles, or fingerprints disagree with the current callable."""
+    """A runtime input or output value cannot be hashed, stored, or restored."""
 
 
 class StorageFormatError(ThunkError, ValueError):
-    """A file is not a valid thunk file or has an unsupported storage version."""
-
-
-class SerializerContractError(ThunkError, ValueError):
-    """A custom serializer or validator violated its contract."""
-
-
-class OutputCodecError(ThunkError, TypeError):
-    """The output cannot be persisted with its storage contract."""
+    """A cache entry is unreadable, malformed, or uses an unsupported format version."""
 
 
 class DigestMismatchError(ThunkError, ValueError):
-    """Stored content or the combined key disagrees with its lockfile or cache key."""
-
-
-class ReconstructionError(ThunkError, ValueError):
-    """An applicable dataclass reconstruction hint failed in its constructor."""
+    """A stored argument or result digest disagrees with the expected value."""

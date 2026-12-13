@@ -1,11 +1,8 @@
-"""Callables shared by tests, importable from a fresh process."""
+"""Callables and dataclasses shared by tests, importable from fresh processes."""
 
 from dataclasses import dataclass
-from typing import Annotated
 
 import numpy as np
-
-import thunk
 
 
 @dataclass(frozen=True)
@@ -15,12 +12,12 @@ class Population:
     scale: float = 1.0
 
 
-@dataclass
-class Config:
-    name: str
-    sizes: tuple[int, ...]
-    ratio: float
-    mode: str | None = None
+def mean_spectrum(
+    signal: np.ndarray, *, window: int = 1024
+) -> tuple[np.ndarray, np.ndarray]:
+    frames = signal.reshape(-1, window)
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+    return np.fft.rfftfreq(window), power.mean(axis=0)
 
 
 def spectra(
@@ -29,12 +26,6 @@ def spectra(
     population: Population,
     *,
     bins: int = 128,
-    chunk_size: Annotated[int, thunk.Skip()] = 4096,
+    workers: int = 4,
 ) -> np.ndarray:
-    return seeds * bins + population.positions.sum() + chunk_size
-
-
-def explode(
-    x: np.ndarray, /, n: int = 1, *, tag: Annotated[str, thunk.Skip()] = "t"
-) -> np.ndarray:
-    raise RuntimeError("body must not run when restoring arguments")
+    return seeds * bins + population.positions.sum() + workers

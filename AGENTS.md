@@ -1,41 +1,43 @@
 # thunk
 
-Generates save/load methods for functions that manipulate arrays. `thunk.fn(f)`
-inspects `f`'s signature and type annotations (never runs the body) and returns
-a `FunctionPersistence` that splits arguments into HDF5 (`Data`) and JSON
-(`Static`) groups; `Skip` parameters are supplied at call time. See `README.md`
-for the user-facing workflow.
+Persistent disk memoization for scientific Python functions. `@thunk.cache`
+wraps synchronous Python functions in a typed `CachedFunction[P, R]` that hashes
+bound runtime arguments with length-framed SHA-256 and stores results in
+single-entry HDF5 files under `<directory>/<module>.<qualname>/<version>/<digest>.h5`.
+See `README.md` for the user-facing workflow and contract.
 
 ## Commands
 
 Tooling is uv + just. Python >= 3.12.
 
 - `just setup` — `uv sync --all-groups`
-- `just test [args]` — pytest (e.g. `just test tests/test_spec.py -k name`)
+- `just test [args]` — pytest (e.g. `just test tests/test_cache.py -k name`)
 - `just lint` / `just fmt` / `just fmt-check` — ruff
 - `just typecheck` — `ty check` (covers `src` and `tests`)
 - `just hooks` — run all prek hooks (`prek.toml`)
 - `just check` — lint, format check, types, tests, build, lockfile check; run
-  before committing. CI (`.github/workflows`) runs the same checks.
+  before committing. CI (`.github/workflows`) runs the same checks, including
+  separate no-JAX and JAX CPU test matrices.
 
 ## Layout
 
 Package is `src/thunk/`; private modules are underscore-prefixed and the public
 API is re-exported in `__init__.py` (`__all__`).
 
-- `_persistence.py` — `fn` and `FunctionPersistence` (flatten/save/load API)
-- `_signature.py` — signature + annotation resolution into roles
-- `_spec.py` — per-parameter specs derived from annotations
-- `_markers.py` — `Data`, `Static`, `Skip`, serializer/validator markers
-- `_hdf5.py` / `_opts_json.py` — storage backends (h5py / pydantic JSON)
-- `_atomic.py` — atomic file writes; `_fingerprint.py`; `_errors.py` — `ThunkError` hierarchy
+- `_cache.py` — `cache` overloads, `CachedFunction[P, R]`, target/option validation, namespace confinement, binding, execution, and management methods
+- `_digest.py` — recursive length-framed SHA-256 encoder shared by argument and result hashing, plus zero-transfer result validation
+- `_storage.py` — single-entry HDF5 writer/reader (`/result` tree with indexed dict children, `format_version`, `argument_digest`, `result_digest`)
+- `_jax.py` — optional lazy-imported JAX array and typed PRNG key support
+- `_atomic.py` — single-file atomic publication via temp file + `os.replace`
+- `_errors.py` — focused `ThunkError` hierarchy (`ValueTypeError`, `StorageFormatError`, `DigestMismatchError`)
 
 ## Conventions
 
-- Validation is strict: no `int` → `float`, no `list` ↔ `tuple` coercion.
-- New errors subclass `ThunkError` in `_errors.py` and are exported.
-- Tests live in `tests/`; shared helpers in `tests/helper_funcs.py`. Add a
-  regression test with every fix.
+- Type handling is strict: exact Python scalar/container types (`True`, `1`, and `1.0` stay distinct; no `list` ↔ `tuple` or subclass coercion).
+- Never evaluate function annotations, inspect function bodies, use `pickle`, or import classes from disk.
+- Keep NumPy-only usage free of JAX imports (`sys.modules.get("jax")` guard in `_digest.py`).
+- Runtime domain errors subclass `ThunkError` in `_errors.py` and are exported; decoration-time API misuse and call binding raise standard `TypeError` / `ValueError`.
+- Tests live in `tests/`; shared importable helpers live in `tests/helper_funcs.py`. Add a regression test with every fix.
 - Ruff rules: `E4 E7 E9 F I UP`, target py312. Keep `ty check` clean.
 - Keep `uv.lock` in sync with `pyproject.toml` (`uv lock`).
 

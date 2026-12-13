@@ -1,6 +1,6 @@
 # thunk
 
-Generate automatic save and load methods for functions that manipulate arrays
+Persistent disk memoization for scientific Python functions.
 
 ## Installation
 
@@ -10,231 +10,142 @@ uv add thunk
 pip install thunk
 ```
 
-## Usage
+## Quick start
 
-`thunk.fn` inspects a callable's signature without running its body or checking
-default values. Actual argument values determine storage on each operation;
-annotations are optional hints for reconstruction when loading.
+Decorate an expensive deterministic computation with `@thunk.cache`. Restart the
+notebook kernel, tweak downstream plotting code, and run all cells again to load
+the saved arrays from disk instead of recomputing them:
 
 ```python
-from dataclasses import dataclass
-from typing import Annotated
-
+import matplotlib.pyplot as plt
 import numpy as np
 import thunk
 
 
-@dataclass(frozen=True)
-class Params:
-    y: np.ndarray
-    labels: list[str]
+# Cell 1
+@thunk.cache
+def mean_spectrum(signal, *, window=1024):
+    frames = signal.reshape(-1, window)
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+    return np.fft.rfftfreq(window), power.mean(axis=0)
 
 
-def simulator(
-    x: np.ndarray,
-    /,
-    params: Params,
-    *,
-    seed: int = 0,
-    chunk_size: Annotated[int, thunk.Skip()] = 4096,
-) -> np.ndarray: ...
+# Cell 2
+signal = np.random.default_rng(42).normal(size=2**20)
+frequency, power = mean_spectrum(signal)
 
-
-pfn = thunk.fn(simulator)
-
-# Bind arguments and split them into persisted groups (does not run simulator).
-inputs, opts = pfn.flatten(x, params, seed=42)
-
-pfn.save_inputs("inputs.h5", inputs)
-pfn.save_opts("opts.json", opts)
-# ... or flatten and save both in one step:
-pfn.save("inputs.h5", "opts.json", x, params, seed=42)
-
-# Restore, optionally edit the configuration, and run.
-inputs = pfn.load_inputs("inputs.h5")
-opts = pfn.load_opts("opts.json")
-result = pfn(inputs, opts)
-
-# Or restore a legal Python call without executing simulator.
-args, kwargs = pfn.load(inputs="inputs.h5", opts="opts.json")
-result = simulator(*args, **kwargs)
-
-pfn.save_output("output.h5", result, inputs=inputs, opts=opts)
-restored = pfn.load_output("output.h5")
+# Cell 3
+plt.plot(frequency, power, color="steelblue")
 ```
 
-Roles decide where each parameter is stored:
+Passing `window=512` creates a separate entry. Editing the FFT algorithm
+requires bumping `version`. Removing the decorator leaves an ordinary Python
+function.
 
-| Role | Group | Storage |
+> **Contract:** For a deterministic function in a given cache directory and
+> version, equivalent calls reuse a successfully stored result across Python
+> sessions. Cache hits skip the function body and all side effects—keep
+> plotting, logging that must run every time, and file exports outside the
+> cached function.
+
+## API
+
+`thunk.cache` supports bare decoration (`@thunk.cache`), configured decoration
+(`@thunk.cache(...)`), and wrapping an existing function (`thunk.cache(f, ...)`).
+All three return a typed `CachedFunction[P, R]` that preserves `__wrapped__` and
+function metadata.
+
+```python
+@thunk.cache(directory="results", version="2", ignore=("workers", "verbose"))
+def simulate(x, *, seed=42, workers=4, verbose=False): ...
+
+
+result = simulate(x)
+result = simulate.refresh(x)
+present = simulate.exists(x)
+location = simulate.path(x)
+simulate.clear()
+```
+
+### Options
+
+| Option | Default | Meaning |
 | --- | --- | --- |
-| `Data()` (inferred for values containing arrays or nonfinite floats) | `inputs` | HDF5 |
-| `Static()` (inferred for other supported values) | `opts` | Plain finite JSON |
-| `Skip()` | neither | supplied at call time |
+| `directory` | `".thunk"` | Cache root shared by multiple functions (`str` or path-like). |
+| `version` | `"1"` | Explicit computation revision, a single safe path component. |
+| `ignore` | `()` | Parameter names excluded from the cache key; still passed to the function. |
 
-Supported runtime values are `bool`, `int`, `float`, `str`, `None`, NumPy/JAX
-arrays, lists, tuples, string-keyed dictionaries, and dataclasses containing
-these values. Containers may be empty or heterogeneous. Cycles, unsupported
-objects or dictionary keys, and dataclass `InitVar` / `init=False` fields are
-rejected with a nested path. Ordinary annotations (including `Any`, unresolved
-forward references, unions, and scalar constraints) do not validate values.
-Variadic parameters and nested or conflicting persistence markers are rejected.
+### Operations
 
-Explicit roles override inference. `Static()` requires finite JSON values and
-rejects arrays and nonfinite floats. Custom codecs can convert otherwise
-unsupported values: use `Data(DataSerializer(...), DataDeserializer(...))` or
-`Static(PlainSerializer(...), PlainValidator(...))`. `DataValidator` remains an
-alias for `DataDeserializer`, and the `validator=` argument remains supported.
-Data serializers return nested dictionaries of scalars and NumPy arrays; Static
-serializers return finite JSON-compatible values. Codecs receive actual values
-without annotation checks; deserializer results are accepted as returned.
+| Operation | Behavior |
+| --- | --- |
+| `f(*args, **kwargs) -> R` | Load and verify an existing entry, or compute and atomically publish on a miss. |
+| `f.refresh(*args, **kwargs) -> R` | Always compute and atomically replace only this entry on success. |
+| `f.exists(*args, **kwargs) -> bool` | Check for a regular file at the entry path without reading or validating contents. |
+| `f.path(*args, **kwargs) -> Path` | Derive the entry path without filesystem access or execution. |
+| `f.clear() -> None` | Remove only thunk entry files for this function's current version. |
 
-JSON tuples become lists and dataclasses become field dictionaries. Compatible
-structural hints can restore tuples and dataclasses recursively, including
-constructor defaults. Optional hints apply to non-`None` values; other unions
-are ignored. Incompatible shapes and unsupported hints leave native decoded
-values unchanged. Scalar values are never coerced. A selected dataclass
-constructor that fails raises `ReconstructionError`. Custom deserializers take
-precedence over hints. HDF5 tags preserve list/tuple and NumPy/JAX array identity;
-dataclasses still require a current hint. No class named in a file is imported.
-Round trips therefore need not preserve the original Python structure without
-appropriate hints or custom codecs.
+Cache controls never consume keyword arguments from the wrapped call, even if
+the wrapped function defines parameters named `self`, `directory`, `version`,
+`ignore`, `refresh`, `exists`, `path`, or `clear`. Targets must be synchronous
+Python functions with inspectable signatures and stable names (not lambdas,
+generators, async functions, classes, bound methods, or `functools.partial`).
 
-```python
-def identity(x):
-    return x
+## Cache layout and invalidation
 
+Entries are stored under:
 
-p = thunk.fn(identity)
-p.flatten(1)  # ({}, {"x": 1})
-p.flatten(np.arange(3))  # ({"x": array(...)}, {})
-p.flatten({"n": float("inf")})  # Data, including nested nonfinite values
+```text
+<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5
+.thunk/__main__.mean_spectrum/1/<digest>.h5
 ```
 
-`flatten()` applies defaults, drops Skip values, preserves array identity, and
-performs no custom serialization or device transfers. Inference is local to
-each operation: alternating calls cannot change how earlier groups are saved.
-Individual group savers use supplied membership for unmarked parameters and
-check explicit roles, names, and backend compatibility. `__call__()` assembles
-and executes supplied values; it does not reconstruct them.
+- **You own invalidation.** Bump `version` whenever code, closure state,
+  dependencies, or external data change in a way that affects results. Pass
+  random seeds, PRNG keys, and other varying inputs explicitly. A filename
+  string alone cannot detect changes to file contents.
+- **Namespace collisions.** Two notebooks sharing a cache root can both define
+  `__main__.simulate`. Use distinct `directory` roots or import uniquely named
+  functions from modules. The same applies to closures sharing a qualified name.
+- **Lifecycle.** Old versions remain on disk until cleared explicitly. There is
+  no source hashing, dependency tracking, automatic expiry, or eviction.
+  `clear()` removes only thunk `<64-hex>.h5` regular files inside the function's
+  current version directory and preserves neighboring functions, other versions,
+  and unrelated files.
+- **Git.** Add `.thunk/` to `.gitignore` so local caches stay out of version
+  control.
 
-Loading takes `extras="forbid" | "ignore"` for stored names that are no longer
-parameters. Explicit role changes always raise. Individual group loaders check
-absence only for parameters explicitly assigned to that group. `load()` checks
-completeness across both files, rejects duplicate names, and uses
-`missing="raise" | "default"` to either reject absent persisted parameters or
-insert current defaults with a warning. Required parameters without defaults
-still raise. `load_lock()` always requires the exact persisted names.
+## Supported values, hashing, and storage costs
 
-## Deterministic output paths and locked inputs
+Arguments are bound once via `inspect.signature(f)` (without evaluating
+annotations or inspecting the body) and hashed directly in signature order with
+length-framed SHA-256. Equivalent calls—such as `f(1)`, `f(x=1)`, and `f(1, 2)`
+for `def f(x, y=2)`—share an entry. Variadic `*args` and `**kwargs` are
+supported.
 
-Options files remain plain mappings (for example, `{"seed": 42}`), without a
-metadata envelope. Existing plain JSON can be loaded under the new hint rules.
-HDF5 storage, locks, and content digests now use version 2. Version-1 HDF5 and
-lockfiles are rejected; regenerate them using current thunk. There is no legacy
-reader or migration tool. Use a lockfile to verify concrete representations and
-encoded content before any custom deserializer or dataclass constructor runs:
+| Runtime value | Input hashing | Output storage |
+| --- | --- | --- |
+| `None`, `bool`, `int`, `float`, `str` | Yes (`True`, `1`, `1.0` stay distinct) | Yes (`None` is a valid cached result) |
+| `list`, `tuple` | Yes (type and order preserved) | Yes |
+| `dict[str, ...]` | Yes (insertion order preserved) | Yes (indexed children for arbitrary string keys) |
+| Dataclass instances | Yes (module, qualname, and fields) | Deferred (`ValueTypeError`) |
+| NumPy arrays (`biufcUS` dtypes) | Yes (layout and endianness normalized) | Yes |
+| JAX arrays and typed PRNG keys | Yes (optional `thunk[jax]`) | Yes |
 
-```python
-lock_path = pfn.save_locked("inputs.h5", "opts.json", x, params, seed=42)
-inputs, opts = pfn.load_lock(lock_path)
-
-output_path = pfn.output_path(inputs, opts, base_dir="outputs/simulator-v1")
-# Create the output directory before saving; thunk does not create directories.
-result = pfn(inputs, opts)
-pfn.save_output(output_path, result, inputs=inputs, opts=opts)
-```
-
-`output_path()` validates both groups and returns `<full SHA-256 digest>.h5`,
-optionally under `base_dir`. It never accesses files or executes the function,
-and does not require a supported return annotation. The key includes persisted
-concrete roles, runtime structures, codec identities, and values, excluding
-all ordinary annotations and reconstruction hints, function identity,
-`Skip` arguments, and file paths. Use directories such as `simulator-v1` to
-separate computations and revisions. This method does not execute the function or reuse cached results; use
-`cached()` or `thunk.cache()` for that. Hashes are recomputed so mutations are
-reflected.
-
-Parameter groups are hashed in signature order; nested dictionary order remains
-significant. Array layout and byte order are normalized, while dtype, shape, and
-values remain significant. Custom serializers must produce deterministic
-representations. When both groups are passed to `save_output()`, its HDF5
-attributes include `digest`, `digest_version`, and the two group digests.
-
-`save_locked()` returns `<digest>.lock.json` beside the options file. Its strict,
-versioned metadata records each group's relative path, digest, concrete
-representations, codec identities, and fingerprints. Paths may contain `..`; relocating the files together preserves
-the lock. Input HDF5 files also retain their fingerprints. `load_lock()` verifies
-schemas and content before returning `(inputs, opts)`; it offers no extras or
-default-filling policies. Content or key mismatches raise `DigestMismatchError`,
-schema mismatches raise `SchemaMismatchError`, malformed metadata raises
-`StorageFormatError`, and missing files raise `FileNotFoundError`.
-
-All three files are prepared before replacing any destination, and the lockfile
-is published last. Each replacement is atomic; the group is not a filesystem
-transaction. Parent directories must already exist, destinations must be
-distinct, and older lockfiles remain in place. Editing either referenced file
-requires a new lockfile. Both `save()` and `save_locked()` forward all function
-keyword arguments, including one named `lockfile`.
-
-## Disk caching
-
-Cache a function's output using its persisted arguments:
-
-```python
-cached_simulator = thunk.cache(simulator, outdir=".cache/simulator-v1")
-result = cached_simulator(x, params, seed=42, chunk_size=4096)
-# The same persisted arguments load the saved result without running simulator.
-result = cached_simulator(x, params, seed=42, chunk_size=4096)
-```
-
-Or use already flattened or restored groups:
-
-```python
-inputs, opts = pfn.flatten(x, params, seed=42)
-result = pfn.cached(
-    inputs,
-    opts,
-    outdir=".cache/simulator-v1",
-    skipped={"chunk_size": 4096},
-)
-```
-
-Both interfaces share entries at `<outdir>/<digest>.h5` and require an explicit
-`outdir` (a string or path-like object). Relative and absolute paths are supported.
-Directories are created automatically on a miss.
-
-Each output directory must identify one computation and revision, including bound
-instance state, partial arguments omitted from the exposed signature, captured
-values, and external dependencies that affect results. Use a new directory when
-those change. There is no automatic function, source, or package-version hashing.
-Persisted arguments must determine results together with that computation and
-revision; `Skip` values must only control execution details that do not affect
-results. Persist random
-seeds or keys explicitly. Do not mutate inputs during execution, and do not rely
-on side effects being replayed on cache hits.
-
-Return annotations are optional: output structure is inferred from actual values
-and stored in HDF5. Explicit Data output codecs use the same nested dictionary
-contract; Static output codecs store their finite JSON payload inside HDF5.
-Return `Skip` is rejected. Hits check stored structure, codec compatibility,
-output content integrity, and recorded argument digests before reconstruction.
-Changing reconstruction hints can change a restored cache hit without changing
-its key. Refresh caches or choose a new directory when hint changes require
-different reconstruction behavior. Invalid files, schema or
-digest mismatches, and permission errors propagate rather than triggering
-recomputation. Only absent entries are misses.
-
-Pass `refresh=True` to recompute and atomically replace an entry. Failed
-computation or saving preserves an existing entry. For `thunk.cache`, cache
-controls are fixed when constructing the wrapper: a wrapper created with
-`refresh=True` recomputes on every invocation. All arguments passed to the
-wrapper itself belong to the underlying function, even arguments named
-`outdir` or `refresh`. Refresh only replaces invoked entries;
-a new output directory starts a separate cache without deleting existing entries.
-
-Caching saves outputs only; input files and lockfiles are optional. Concurrent
-misses may execute the function more than once, with the last successful atomic
-replacement winning. There is no eviction, expiration, or concurrency locking.
+- **Storage and compute costs.** Each entry is a single HDF5 file storing only
+  the `/result` tree plus `format_version`, `argument_digest`, and
+  `result_digest` attributes—no JSON sidecars, lockfiles, or duplicated input
+  arrays. Hashing is linear in input size, runs on every call so mutations are
+  observed, and synchronizes JAX inputs to the host even on hits.
+- **Integrity and failure safety.** Only an absent entry triggers computation.
+  Invalid calls fail with `TypeError` even on hits; unsupported inputs or cycles
+  fail with `ValueTypeError` and a nested path before execution. Writes go to a
+  temporary file in the version directory and publish via atomic replacement so
+  failed runs or serialization errors leave existing entries untouched. Corrupt
+  files, unknown format versions (`StorageFormatError`), swapped or tampered
+  entries (`DigestMismatchError`), and permission errors propagate without
+  silent recomputation. `thunk` never uses `pickle`, imports classes from disk,
+  or consults annotations.
 
 ## JAX arrays and random keys
 
@@ -246,9 +157,9 @@ uv add 'thunk[jax]'
 pip install 'thunk[jax]'
 ```
 
-NumPy arrays, JAX arrays, and typed PRNG keys infer `Data` from their runtime
-values, including inside containers and dataclasses. Annotations are optional;
-array identity is determined by stored metadata.
+NumPy arrays, JAX arrays, and typed PRNG keys are detected from runtime values,
+including inside nested containers and dataclass inputs. Importing `thunk` or
+caching NumPy-only functions never imports JAX.
 
 ```python
 import jax
@@ -256,46 +167,43 @@ import jax.numpy as jnp
 import thunk
 
 
+@thunk.cache
+@jax.jit
 def simulate(x: jax.Array, key: jax.Array, *, scale: float = 0.1) -> jax.Array:
     return x + scale * jax.random.normal(key, x.shape, dtype=x.dtype)
 
 
-pfn = thunk.fn(simulate)  # jax.jit(simulate) also works
 x = jnp.zeros((100, 3), dtype=jnp.float32)
 key = jax.random.key(42, impl="threefry2x32")
-pfn.save("inputs.h5", "opts.json", x, key, scale=0.2)
-inputs = pfn.load_inputs("inputs.h5")
-opts = pfn.load_opts("opts.json")
-result = pfn(inputs, opts)
-pfn.save_output("output.h5", result, inputs=inputs, opts=opts)
+result = simulate(x, key, scale=0.2)
 ```
 
-Values, shapes, numeric dtypes, and typed-key implementations are preserved.
-Supported numeric dtypes are bool, int8/16/32/64, uint8/16/32/64,
-float16/32/64, and complex64/128. Extended dtypes such as bfloat16 and float8
-are rejected. Loading int64, uint64, float64, or complex128 requires
-`JAX_ENABLE_X64=1` or `jax.config.update("jax_enable_x64", True)`; thunk raises
-`ValueTypeError` rather than narrowing the stored dtype.
+- Supported numeric dtypes: `bool`, `int8/16/32/64`, `uint8/16/32/64`,
+  `float16/32/64`, and `complex64/128`. Extended dtypes such as `bfloat16` and
+  `float8` are rejected. Loading `int64`, `uint64`, `float64`, or `complex128`
+  requires `JAX_ENABLE_X64=1` or `jax.config.update("jax_enable_x64", True)`;
+  `thunk` raises `ValueTypeError` instead of narrowing.
+- Supported typed PRNG keys: `threefry2x32`, `threefry4x32`, `philox2x32`,
+  `philox4x32`, `rbg`, and `unsafe_rbg` (including batched and empty arrays).
+  Restoration uses the stored implementation regardless of JAX's current
+  default. Legacy `uint32` keys are stored as ordinary numeric arrays; custom
+  PRNG implementations are unsupported.
+- Weakly typed arrays (for example `jnp.asarray(1)`), tracers, deleted arrays,
+  and non-addressable arrays are rejected with an argument or nested path.
+  Loading places arrays on JAX's default device without restoring sharding.
 
-Typed keys support `threefry2x32`, `threefry4x32`, `philox2x32`, `philox4x32`,
-`rbg`, and `unsafe_rbg`, including batched and empty key arrays. Restoration
-uses the stored implementation regardless of JAX's current default RNG.
-Legacy `uint32` keys are stored as ordinary numeric arrays. Custom RNG
-implementations are unsupported.
+## Migration from 0.2.x
 
-Weakly typed arrays (for example `jnp.asarray(1)`) are rejected: supply an
-explicit dtype such as `jnp.asarray(1, dtype=jnp.int32)`. Tracers, deleted
-arrays, and arrays not fully addressable by the current process are also
-rejected with a parameter or nested-field path. Persist outside JAX
-transformations, before deletion or buffer donation, and gather distributed
-data on the saving process first.
+| 0.2.x workflow | Replacement |
+| --- | --- |
+| `thunk.cache(f, outdir="results/sim-v2")` | `thunk.cache(f, directory="results", version="2")` with automatic function namespacing |
+| `thunk.cache(f, outdir=..., refresh=True)` | Call `f.refresh(...)` for each forced recomputation |
+| `Annotated[..., thunk.Skip()]` | `ignore=("parameter_name",)` |
+| `thunk.fn(f).flatten(...)` followed by `cached(...)` | Call the decorated function directly |
+| `Data`, `Static`, custom codecs, explicit save/load, locks, migration policies | Removed; convert to supported runtime values or pin `thunk<0.3` for those workflows |
 
-`flatten()` retains array identity and performs no transfers. Saving and
-input content hashing synchronize and transfer array data to the host;
-loading places arrays on JAX's default device. Device placement and sharding
-are not restored. Custom pytrees and distributed checkpointing are outside
-this integration's scope. Importing thunk or compiling NumPy annotations
-does not import JAX. Version-1 files must be regenerated as described above.
+There is no compatibility layer or automatic migration from 0.2.x caches. Leave
+old directories untouched and expect one cold run after upgrading.
 
 ## Contributing
 
@@ -321,21 +229,6 @@ just test       # uv run pytest
 just hooks      # uv run prek run --all-files
 just check      # full validation, tests, and package build
 ```
-
-### Update from the template
-
-The template runs `uv lock`, so updates must explicitly trust it:
-
-```console
-uvx copier@9.18.2 update --trust
-just check
-```
-
-### Publishing
-
-Configure `pypi` and `testpypi` GitHub environments with trusted publishers.
-Push a tag matching the version in `pyproject.toml`, such as `v0.1.0`, to
-publish to PyPI. Run the Release workflow manually to publish to TestPyPI.
 
 ## License
 

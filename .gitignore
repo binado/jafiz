@@ -6,6 +6,7 @@ build/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.thunk/
 .claude/settings.local.json
 *.md
 !README.md

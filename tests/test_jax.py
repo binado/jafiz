@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import functools
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Any
 
 import h5py
 import numpy as np
@@ -12,8 +11,8 @@ from test_fresh_process import run_fresh
 
 import thunk
 from thunk import _jax
-from thunk._fingerprint import _Hasher, fingerprint, group_digest
-from thunk._spec import Node, infer
+from thunk._digest import digest_arguments, digest_value, validate_result
+from thunk._storage import read_entry, write_entry
 
 if TYPE_CHECKING:
     import jax
@@ -21,19 +20,11 @@ else:
     jax = pytest.importorskip("jax")
 
 
-def never_run(x: jax.Array, n: int = 1) -> jax.Array:
-    raise AssertionError("function body executed")
-
-
 @dataclass
-class Mixed:
+class MixedInput:
     numpy: np.ndarray
     arrays: dict[str, list[jax.Array | None]]
     keys: tuple[jax.Array, ...]
-
-
-def nested(x: tuple[Mixed, jax.Array | None]) -> tuple[Mixed, jax.Array | None]:
-    raise AssertionError("function body executed")
 
 
 def assert_array(actual: Any, expected: Any) -> None:
@@ -59,14 +50,20 @@ def test_numeric_roundtrip(
         if dtype.kind == "c":
             raw += (raw * 2j).astype(dtype)
         x = jax.device_put(raw)
-        p = thunk.fn(never_run)
-        p.save(tmp_path / "i.h5", tmp_path / "o.json", x)
-        args, kwargs = p.load(inputs=tmp_path / "i.h5", opts=tmp_path / "o.json")
-        assert args == () and kwargs["n"] == 1
-        assert_array(kwargs["x"], x)
-        p.save_output(tmp_path / "out.h5", x, inputs={"x": x})
-        assert_array(p.load_output(tmp_path / "out.h5"), x)
-        assert not kwargs["x"].weak_type
+        calls = 0
+
+        @thunk.cache(directory=tmp_path)
+        def identity(a: jax.Array, n: int = 1) -> jax.Array:
+            nonlocal calls
+            calls += 1
+            return a
+
+        first = identity(x)
+        second = identity(x)
+        assert calls == 1
+        assert_array(first, x)
+        assert_array(second, x)
+        assert not second.weak_type
 
 
 @pytest.mark.parametrize(
@@ -75,9 +72,13 @@ def test_numeric_roundtrip(
 def test_nonfinite(tmp_path: Path, dtype: str) -> None:
     with jax.enable_x64():
         x = jax.numpy.asarray([np.nan, np.inf, -np.inf, -0.0], dtype=dtype)
-        p = thunk.fn(never_run)
-        p.save_output(tmp_path / "o.h5", x)
-        assert_array(p.load_output(tmp_path / "o.h5"), x)
+
+        @thunk.cache(directory=tmp_path)
+        def identity(a: jax.Array) -> jax.Array:
+            return a
+
+        identity(x)
+        assert_array(identity(x), x)
 
 
 @pytest.mark.parametrize("implementation", list(_jax.KEY_SHAPES))
@@ -87,84 +88,89 @@ def test_key_roundtrip(
 ) -> None:
     key = jax.random.key(17, impl=implementation)
     x = jax.random.split(key, shape) if shape else key
-    p = thunk.fn(never_run)
-    path = tmp_path / "keys.h5"
-    p.save_inputs(path, {"x": x})
+    calls = 0
+
+    @thunk.cache(directory=tmp_path)
+    def keep_key(k: jax.Array) -> jax.Array:
+        nonlocal calls
+        calls += 1
+        return k
+
+    keep_key(x)
     default = "rbg" if implementation != "rbg" else "threefry2x32"
     with jax.default_prng_impl(default):
-        restored = p.load_inputs(path)["x"]
+        restored = keep_key(x)
+    assert calls == 1
     assert_array(restored, x)
     for original, loaded in zip(x.reshape(-1), restored.reshape(-1), strict=True):
         np.testing.assert_array_equal(
             jax.random.normal(original, (5,)), jax.random.normal(loaded, (5,))
         )
-    p.save_output(tmp_path / "out.h5", x, inputs={"x": x})
-    assert_array(p.load_output(tmp_path / "out.h5"), x)
-    assert group_digest({"x": Node("jax_array")}, {"x": x}) == group_digest(
-        {"x": Node("jax_array")}, {"x": restored}
-    )
-    with h5py.File(path) as f:
-        ds = f["inputs/x"]
+    assert digest_value(x) == digest_value(restored)
+    with h5py.File(keep_key.path(x), "r") as f:
+        ds = f["result"]
+        assert isinstance(ds, h5py.Dataset)
         assert ds.attrs["jax_kind"] == "prng_key"
         assert ds.attrs["jax_impl"] == implementation
         assert ds.dtype == np.dtype("uint32")
 
 
-def test_nested_and_digests(tmp_path: Path) -> None:
-    value = (
-        Mixed(np.arange(3), {"a/b": [jax.numpy.ones(2), None]}, (jax.random.key(3),)),
-        None,
-    )
-    p = thunk.fn(nested)
-    inputs, opts = p.flatten(value)
-    assert inputs["x"] is value and opts == {}
-    p.save_inputs(tmp_path / "i.h5", inputs)
-    loaded = p.load_inputs(tmp_path / "i.h5")
-    actual = loaded["x"]
-    np.testing.assert_array_equal(actual[0].numpy, value[0].numpy)
-    assert_array(actual[0].arrays["a/b"][0], value[0].arrays["a/b"][0])
-    assert actual[0].arrays["a/b"][1] is actual[1] is None
-    assert_array(actual[0].keys[0], value[0].keys[0])
-    for name, source in [("before", inputs), ("after", loaded)]:
-        p.save_output(tmp_path / f"{name}.h5", value, inputs=source)
-    with h5py.File(tmp_path / "before.h5") as a, h5py.File(tmp_path / "after.h5") as b:
-        assert a.attrs["inputs_digest"] == b.attrs["inputs_digest"]
-    assert_array(p.load_output(tmp_path / "before.h5")[0].keys[0], value[0].keys[0])
-
-
-def test_annotations_and_schema() -> None:
-    assert infer(jax.numpy.ones(2), "x").kind == "jax_array"
-    assert fingerprint("x", "data", Node("jax_array")) != fingerprint(
-        "x", "data", Node("array")
-    )
-
-    def static(x: Annotated[jax.Array, thunk.Static()]) -> None: ...
-
-    with pytest.raises(thunk.ValueTypeError, match="Static"):
-        thunk.fn(static).flatten(jax.numpy.ones(2))
-
-
-def test_jit_and_flatten_do_not_execute_or_transfer(
+def test_nested_jax_inputs_outputs_and_no_redundant_hit_transfer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    x = jax.numpy.ones(2)
+    inp = MixedInput(
+        np.arange(3),
+        {"a/b": [jax.numpy.ones(2, dtype=jax.numpy.float32), None]},
+        (jax.random.key(3),),
+    )
+    out_value = (
+        np.arange(3),
+        {"a/b": [jax.numpy.ones(2, dtype=jax.numpy.float32), None]},
+        (jax.random.key(3),),
+        None,
+    )
+    calls = 0
 
+    @thunk.cache(directory=tmp_path)
+    def run(x: MixedInput) -> Any:
+        nonlocal calls
+        calls += 1
+        return out_value
+
+    run(inp)
+    loaded = run(inp)
+    assert calls == 1
+    np.testing.assert_array_equal(loaded[0], out_value[0])
+    assert_array(loaded[1]["a/b"][0], out_value[1]["a/b"][0])
+    assert loaded[1]["a/b"][1] is None and loaded[3] is None
+    assert_array(loaded[2][0], out_value[2][0])
+
+    # Reading a cached JAX entry verifies result_digest on host without device_get.
     def forbidden(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("host transfer")
+        raise AssertionError("unexpected device_get on read")
 
-    for function in (
-        never_run,
-        jax.jit(never_run),
-        functools.partial(jax.jit(never_run), n=2),
-    ):
-        p = thunk.fn(function)
-        with monkeypatch.context() as m:
-            m.setattr(jax, "device_get", forbidden)
-            inputs, _ = p.flatten(x)
-            assert inputs["x"] is x
-            infer(x, "x")
-        p.save_inputs(tmp_path / "i.h5", inputs)
-        assert_array(p.load_inputs(tmp_path / "i.h5")["x"], x)
+    entry_path = run.path(inp)
+    key = entry_path.stem
+    with monkeypatch.context() as m:
+        m.setattr(jax, "device_get", forbidden)
+        validate_result(out_value)
+        loaded_direct = read_entry(entry_path, key)
+    assert_array(loaded_direct[2][0], out_value[2][0])
+
+
+def test_jit_wrapped_function_caching(tmp_path: Path) -> None:
+    calls = 0
+
+    def sim(x: jax.Array, scale: float = 2.0) -> jax.Array:
+        nonlocal calls
+        calls += 1
+        return x * scale
+
+    cached = thunk.cache(jax.jit(sim), directory=tmp_path)
+    x = jax.numpy.arange(4, dtype=jax.numpy.float32)
+    assert_array(cached(x), x * 2.0)
+    assert_array(cached(x), x * 2.0)
+    assert calls == 1
 
 
 @pytest.mark.parametrize(
@@ -178,78 +184,98 @@ def test_jit_and_flatten_do_not_execute_or_transfer(
         "nonaddressable",
     ],
 )
-def test_invalid_arrays_preserve_files(
+def test_invalid_arrays_rejected_and_preserve_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    p = thunk.fn(never_run)
-    i, o = tmp_path / "i.h5", tmp_path / "o.json"
-    p.save(i, o, jax.numpy.ones(2))
-    before = i.read_bytes(), o.read_bytes()
-    if kind == "numpy":
-        x, message = np.ones(2), "expected jax.Array"
-    elif kind == "weak":
+    bad_out: list[Any] = []
+
+    @thunk.cache(directory=tmp_path)
+    def accept_input(x: jax.Array) -> jax.Array:
+        return x
+
+    @thunk.cache(directory=tmp_path)
+    def produce_output(seed: int) -> jax.Array:
+        if bad_out:
+            return bad_out[0]
+        return jax.numpy.ones(2, dtype=jax.numpy.float32)
+
+    good = jax.numpy.ones(2, dtype=jax.numpy.float32)
+    produce_output(1)
+    entry = produce_output.path(1)
+    before = entry.read_bytes()
+
+    if kind == "weak":
         x, message = jax.numpy.asarray(1), "weakly typed.*explicit dtype"
     elif kind == "deleted":
-        x = jax.numpy.ones(2)
+        x = jax.numpy.ones(2, dtype=jax.numpy.float32)
         x.delete()
         message = "deleted.*live array"
     elif kind == "tracer":
 
-        def tracing(x: jax.Array) -> jax.Array:
-            p.save(i, o, x)
-            return x
+        def tracing(val: jax.Array) -> jax.Array:
+            accept_input(val)
+            return val
 
         with pytest.raises(thunk.ValueTypeError, match="x:.*tracers.*outside"):
-            jax.jit(tracing)(jax.numpy.ones(2))
-        assert (i.read_bytes(), o.read_bytes()) == before
+            jax.jit(tracing)(good)
+        assert entry.read_bytes() == before
         return
     elif kind == "nonaddressable":
-        x, message = jax.numpy.ones(2), "not fully addressable.*gather"
+        x, message = (
+            jax.numpy.ones(2, dtype=jax.numpy.float32),
+            "not fully addressable.*gather",
+        )
         monkeypatch.setattr(
             type(x), "is_fully_addressable", property(lambda self: False)
         )
     else:
         x, message = jax.numpy.ones(2, dtype=kind), "unsupported JAX dtype.*cast"
+
+    # Invalid input fails before execution.
     with pytest.raises(thunk.ValueTypeError, match=f"x:.*{message}"):
-        p.save(i, o, x)
-    assert (i.read_bytes(), o.read_bytes()) == before
-    assert sorted(f.name for f in tmp_path.iterdir()) == ["i.h5", "o.json"]
+        accept_input(x)
+
+    # Invalid output on refresh preserves existing entry and leaves no temps.
+    bad_out.append(x)
+    with pytest.raises(thunk.ValueTypeError, match=f"result:.*{message}"):
+        produce_output.refresh(1)
+    assert entry.read_bytes() == before
+    assert list(entry.parent.iterdir()) == [entry]
 
 
-def test_array_identity_and_nested_error_path(tmp_path: Path) -> None:
-    def numpy_only(x: np.ndarray) -> None: ...
+def test_nested_jax_error_path(tmp_path: Path) -> None:
+    @thunk.cache(directory=tmp_path)
+    def f(x: Any) -> int:
+        raise AssertionError("body must not run")
 
-    thunk.fn(numpy_only).save_inputs(tmp_path / "i.h5", {"x": jax.numpy.ones(2)})
-    value = (Mixed(np.ones(2), {"bad": [jax.numpy.asarray(1)]}, ()), None)
+    value = (MixedInput(np.ones(2), {"bad": [jax.numpy.asarray(1)]}, ()), None)
     with pytest.raises(
-        thunk.ValueTypeError, match=r"x\[0\].arrays\['bad'\]\[0\]:.*weakly"
+        thunk.ValueTypeError, match=r"x\[0\]\.arrays\['bad'\]\[0\]:.*weakly"
     ):
-        thunk.fn(nested).save_inputs(tmp_path / "i.h5", {"x": value})
+        f(value)
 
 
 def test_legacy_key_and_digest_tags(tmp_path: Path) -> None:
     x = jax.random.PRNGKey(0)
-    p = thunk.fn(never_run)
-    p.save_inputs(tmp_path / "i.h5", {"x": x})
-    assert_array(p.load_inputs(tmp_path / "i.h5")["x"], x)
-    with h5py.File(tmp_path / "i.h5") as f:
-        assert f["inputs/x"].attrs["jax_kind"] == "array"
-    values = [
-        (Node("array"), np.asarray(x)),
-        (Node("jax_array"), x),
-        (Node("jax_array"), jax.random.key(0)),
+
+    @thunk.cache(directory=tmp_path)
+    def identity(k: jax.Array) -> jax.Array:
+        return k
+
+    identity(x)
+    assert_array(identity(x), x)
+    with h5py.File(identity.path(x), "r") as f:
+        assert f["result"].attrs["jax_kind"] == "array"
+
+    digests = [
+        digest_value(np.asarray(x)),
+        digest_value(x),
+        digest_value(jax.random.key(0)),
     ]
-    digests = []
-    for node, value in values:
-        h = _Hasher()
-        h.feed(node, value)
-        digests.append(h.hexdigest())
     assert len(set(digests)) == 3
     # Same bits and shape, different RNG algorithm.
-    assert group_digest(
-        {"x": Node("jax_array")}, {"x": jax.random.key(0, impl="rbg")}
-    ) != group_digest(
-        {"x": Node("jax_array")}, {"x": jax.random.key(0, impl="unsafe_rbg")}
+    assert digest_value(jax.random.key(0, impl="rbg")) != digest_value(
+        jax.random.key(0, impl="unsafe_rbg")
     )
 
 
@@ -262,6 +288,7 @@ def test_legacy_key_and_digest_tags(tmp_path: Path) -> None:
         "missing_impl",
         "unknown_impl",
         "array_impl",
+        "stray_impl",
         "dtype",
         "shape",
         "scalar",
@@ -270,12 +297,12 @@ def test_legacy_key_and_digest_tags(tmp_path: Path) -> None:
         "numeric_string",
     ],
 )
-def test_malformed_storage(tmp_path: Path, corruption: str) -> None:
-    path = tmp_path / "i.h5"
-    p = thunk.fn(never_run)
-    p.save_inputs(path, {"x": jax.random.key(1)})
+def test_malformed_jax_storage(tmp_path: Path, corruption: str) -> None:
+    path = tmp_path / "entry.h5"
+    key = digest_arguments({"x": 1})
+    write_entry(path, jax.random.key(1), key)
     with h5py.File(path, "r+") as f:
-        ds = f["inputs/x"]
+        ds = f["result"]
         if corruption == "missing_kind":
             del ds.attrs["jax_kind"]
         elif corruption in ("bad_kind", "array_kind"):
@@ -288,13 +315,15 @@ def test_malformed_storage(tmp_path: Path, corruption: str) -> None:
             ds.attrs["jax_impl"] = (
                 "custom" if corruption == "unknown_impl" else ["rbg", "unsafe_rbg"]
             )
+        elif corruption == "stray_impl":
+            ds.attrs["jax_kind"] = "array"
         else:
-            del f["inputs/x"]
+            del f["result"]
             if corruption == "group":
-                f.create_group("inputs/x")
+                f.create_group("result")
             else:
                 if corruption == "null":
-                    ds = f.create_dataset("inputs/x", dtype="uint32")
+                    ds = f.create_dataset("result", dtype="uint32")
                 else:
                     raw = {
                         "dtype": np.ones(2, dtype="float32"),
@@ -302,24 +331,14 @@ def test_malformed_storage(tmp_path: Path, corruption: str) -> None:
                         "scalar": np.array(1, dtype="uint32"),
                         "numeric_string": np.array([b"a"]),
                     }[corruption]
-                    ds = f.create_dataset("inputs/x", data=raw)
+                    ds = f.create_dataset("result", data=raw)
                 ds.attrs["jax_kind"] = (
                     "array" if corruption == "numeric_string" else "prng_key"
                 )
-                ds.attrs["jax_impl"] = "threefry2x32"
-    with pytest.raises(thunk.StorageFormatError, match="x:"):
-        p.load_inputs(path)
-
-
-def test_stored_array_identity_overrides_hints(tmp_path: Path) -> None:
-    def numpy_only(x: np.ndarray) -> np.ndarray:
-        raise AssertionError
-
-    path = tmp_path / "i.h5"
-    thunk.fn(numpy_only).save_inputs(path, {"x": np.ones(2)})
-    assert isinstance(thunk.fn(never_run).load_inputs(path)["x"], np.ndarray)
-    thunk.fn(never_run).save_inputs(path, {"x": jax.numpy.ones(2)})
-    assert isinstance(thunk.fn(numpy_only).load_inputs(path)["x"], jax.Array)
+                if corruption != "numeric_string":
+                    ds.attrs["jax_impl"] = "threefry2x32"
+    with pytest.raises(thunk.StorageFormatError, match="result:"):
+        read_entry(path, key)
 
 
 def test_x64_fresh_processes(tmp_path: Path) -> None:
@@ -327,25 +346,32 @@ def test_x64_fresh_processes(tmp_path: Path) -> None:
         import jax
         import numpy as np
         import thunk
+
         jax.config.update("jax_enable_x64", True)
-        def f(x: jax.Array) -> jax.Array:
-            raise AssertionError("body executed")
-        p = thunk.fn(f)
+
+        @thunk.cache(directory={str(tmp_path)!r})
+        def make(dtype_name: str) -> jax.Array:
+            return jax.numpy.asarray([2**40], dtype=dtype_name)
+
         for dtype in ["int64", "uint64", "float64", "complex128"]:
-            x = jax.numpy.asarray([2**40], dtype=dtype)
-            p.save_inputs({str(tmp_path)!r} + "/" + dtype + ".h5", {{"x": x}})
-            y = p.load_inputs({str(tmp_path)!r} + "/" + dtype + ".h5")["x"]
+            x = make(dtype)
+            y = make(dtype)
             assert y.dtype == x.dtype
             np.testing.assert_array_equal(x, y)
     """)
     run_fresh(f"""
         import jax
         import thunk
+
         jax.config.update("jax_enable_x64", False)
-        def f(x: jax.Array): ...
+
+        @thunk.cache(directory={str(tmp_path)!r})
+        def make(dtype_name: str) -> jax.Array:
+            raise AssertionError("body must not run")
+
         for dtype in ["int64", "uint64", "float64", "complex128"]:
             try:
-                thunk.fn(f).load_inputs({str(tmp_path)!r} + "/" + dtype + ".h5")
+                make(dtype)
             except thunk.ValueTypeError as exc:
                 assert "JAX_ENABLE_X64" in str(exc)
             else:
@@ -353,19 +379,27 @@ def test_x64_fresh_processes(tmp_path: Path) -> None:
     """)
 
 
-def test_importing_jax_after_thunk_compilation() -> None:
-    run_fresh("""
+def test_importing_jax_after_numpy_cache(tmp_path: Path) -> None:
+    run_fresh(f"""
         import sys
         import numpy as np
         import thunk
-        def numpy_only(x: np.ndarray): ...
-        thunk.fn(numpy_only)
+
+        @thunk.cache(directory={str(tmp_path)!r})
+        def numpy_only(x: np.ndarray) -> np.ndarray:
+            return x + 1
+
+        np.testing.assert_array_equal(numpy_only(np.ones(2)), np.full(2, 2.0))
         assert "jax" not in sys.modules
+
         import jax
-        def jax_only(x: jax.Array): ...
-        p = thunk.fn(jax_only)
-        x = jax.numpy.ones(2)
-        assert p.flatten(x)[0]["x"] is x
+
+        @thunk.cache(directory={str(tmp_path)!r})
+        def jax_only(x: jax.Array) -> jax.Array:
+            return x + 1
+
+        x = jax.numpy.ones(2, dtype=jax.numpy.float32)
+        np.testing.assert_array_equal(jax_only(x), jax_only(x))
     """)
 
 
@@ -388,51 +422,33 @@ def test_custom_prng_rejected(tmp_path: Path, name: str) -> None:
     key = jax.random.wrap_key_data(
         jax.numpy.zeros(2, dtype="uint32"), impl=implementation
     )
+
+    @thunk.cache(directory=tmp_path)
+    def f(x: jax.Array) -> jax.Array:
+        raise AssertionError("body must not run")
+
     with pytest.raises(
         thunk.ValueTypeError, match="x: unsupported PRNG implementation"
     ):
-        thunk.fn(never_run).save_inputs(tmp_path / "i.h5", {"x": key})
+        f(key)
 
 
-def test_failed_host_transfer_preserves_destinations(
+def test_failed_host_transfer_preserves_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    p = thunk.fn(never_run)
-    i, o = tmp_path / "i.h5", tmp_path / "o.json"
-    x = jax.numpy.ones(2)
-    p.save(i, o, x)
-    before = i.read_bytes(), o.read_bytes()
+    @thunk.cache(directory=tmp_path)
+    def make(n: int) -> jax.Array:
+        return jax.numpy.ones(n, dtype=jax.numpy.float32)
+
+    make(2)
+    entry = make.path(2)
+    before = entry.read_bytes()
 
     def fail(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("transfer failed")
 
     monkeypatch.setattr(jax, "device_get", fail)
     with pytest.raises(RuntimeError, match="transfer failed"):
-        p.save(i, o, x)
-    assert (i.read_bytes(), o.read_bytes()) == before
-    assert sorted(f.name for f in tmp_path.iterdir()) == ["i.h5", "o.json"]
-
-
-def test_locked_key_and_output_path(tmp_path: Path) -> None:
-    def f(x: jax.Array, key: jax.Array, n: int = 1) -> jax.Array:
-        raise AssertionError("must not run")
-
-    p = thunk.fn(f)
-    args = (jax.numpy.arange(4, dtype=jax.numpy.float32), jax.random.key(42))
-    key = p.output_path(*p.flatten(*args))
-    lock = p.save_locked(tmp_path / "i.h5", tmp_path / "o.json", *args)
-    assert p.output_path(*p.load_lock(lock)) == key
-
-
-def test_cached_jax_output(tmp_path: Path) -> None:
-    calls = []
-
-    def f(x: jax.Array) -> jax.Array:
-        calls.append(1)
-        return x + 1
-
-    cached = thunk.cache(f, outdir=tmp_path / "jax/v1")
-    x = jax.numpy.arange(3, dtype=jax.numpy.int32)
-    assert_array(cached(x), x + 1)
-    assert_array(cached(x), x + 1)
-    assert calls == [1]
+        make.refresh(2)
+    assert entry.read_bytes() == before
+    assert list(entry.parent.iterdir()) == [entry]
