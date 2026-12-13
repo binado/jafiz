@@ -4,20 +4,18 @@ import functools
 import inspect
 import os
 import re
-import stat
 import sys
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol, overload
 
-from . import _digest, _storage
-from ._atomic import PathLike
-from ._errors import StorageFormatError
-from ._values import validate_result
+from ._entries import CacheEntry, CacheInfo, CacheNamespace
+
+__all__ = ["cache", "CachedFunction"]
+
+type PathLike = str | os.PathLike[str]
 
 _SAFE_VERSION = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
-_ENTRY_FILENAME = re.compile(r"^[0-9a-f]{64}\.h5$")
 
 
 def _validate_directory(directory: PathLike) -> Path:
@@ -127,22 +125,6 @@ def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
     return signature, namespace
 
 
-@dataclass(frozen=True, slots=True)
-class CacheInfo:
-    """On-disk entry count and total file size for one cache version.
-
-    Attributes
-    ----------
-    entries : int
-        Number of regular entry files.
-    size_bytes : int
-        Sum of the entry file sizes in bytes.
-    """
-
-    entries: int
-    size_bytes: int
-
-
 class CachedFunction[**P, R]:
     """A synchronous Python function wrapped with persistent disk memoization.
 
@@ -194,32 +176,17 @@ class CachedFunction[**P, R]:
         functools.update_wrapper(self, function)
         self._function = function
         self._signature = signature
-        self._directory = directory
-        self._namespace = namespace
-        self._version = version
+        self._namespace = CacheNamespace(directory, namespace, version)
         self._ignore = frozenset(ignore)
 
     def __repr__(self) -> str:
+        namespace = self._namespace
         return (
-            f"<CachedFunction {self._namespace} "
-            f"version={self._version!r} directory={str(self._directory)!r}>"
+            f"<CachedFunction {namespace.name} "
+            f"version={namespace.version!r} directory={str(namespace.directory)!r}>"
         )
 
-    @property
-    def _namespace_dir(self) -> Path:
-        return self._directory / self._namespace
-
-    @property
-    def _version_dir(self) -> Path:
-        return self._namespace_dir / self._version
-
-    def _check_directory_links(self) -> None:
-        if self._namespace_dir.is_symlink() or self._version_dir.is_symlink():
-            raise StorageFormatError(
-                f"{self._version_dir}: refusing to use cache through symbolic link"
-            )
-
-    def _argument_digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+    def _entry(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> CacheEntry:
         bound = self._signature.bind(*args, **kwargs)
         bound.apply_defaults()
         if self._ignore:
@@ -230,37 +197,16 @@ class CachedFunction[**P, R]:
             }
         else:
             arguments = bound.arguments
-        return _digest.digest_arguments(
-            arguments, namespace=self._namespace, version=self._version
-        )
-
-    @staticmethod
-    def _entry_stat(entry_path: Path) -> os.stat_result | None:
-        try:
-            st = entry_path.stat(follow_symlinks=False)
-        except FileNotFoundError:
-            return None
-        if stat.S_ISLNK(st.st_mode):
-            raise StorageFormatError(
-                f"{entry_path}: refusing to use cache entry symbolic link"
-            )
-        if stat.S_ISDIR(st.st_mode):
-            raise IsADirectoryError(entry_path)
-        if not stat.S_ISREG(st.st_mode):
-            raise StorageFormatError(f"{entry_path}: cache entry is not a regular file")
-        return st
+        return self._namespace.entry(arguments)
 
     def _compute_and_store(
         self,
-        entry_path: Path,
+        entry: CacheEntry,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> R:
         result = self._function(*args, **kwargs)
-        validate_result(result)
-        self._check_directory_links()
-        self._version_dir.mkdir(parents=True, exist_ok=True)
-        _storage.write_entry(entry_path, result, entry_path.stem)
+        entry.store(result)
         return result
 
     def __call__(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
@@ -298,14 +244,11 @@ class CachedFunction[**P, R]:
             If reading or writing the cache entry fails with an OS-level error
             (such as permission denied or a directory at the entry path).
         """
-        entry_path = self.path(*args, **kwargs)
-        self._check_directory_links()
-        if self._entry_stat(entry_path) is not None:
-            try:
-                return _storage.read_entry(entry_path, entry_path.stem)
-            except FileNotFoundError:
-                pass
-        return self._compute_and_store(entry_path, args, kwargs)
+        entry = self._entry(args, kwargs)
+        found, result = entry.load()
+        if found:
+            return result
+        return self._compute_and_store(entry, args, kwargs)
 
     def refresh(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
         """Always compute and atomically replace only this entry on success.
@@ -337,10 +280,9 @@ class CachedFunction[**P, R]:
             If the namespace, version, or entry is a symbolic link or the entry
             is a special file.
         """
-        entry_path = self.path(*args, **kwargs)
-        self._check_directory_links()
-        self._entry_stat(entry_path)
-        return self._compute_and_store(entry_path, args, kwargs)
+        entry = self._entry(args, kwargs)
+        entry.check()
+        return self._compute_and_store(entry, args, kwargs)
 
     def exists(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
         """Check for a regular entry file without reading or validating its contents.
@@ -371,12 +313,7 @@ class CachedFunction[**P, R]:
             If the namespace, version, or entry is a symbolic link or the entry
             is a special file.
         """
-        entry_path = self.path(*args, **kwargs)
-        self._check_directory_links()
-        try:
-            return self._entry_stat(entry_path) is not None
-        except (IsADirectoryError, NotADirectoryError):
-            return False
+        return self._entry(args, kwargs).exists()
 
     def path(self, /, *args: P.args, **kwargs: P.kwargs) -> Path:
         """Derive the entry path without filesystem access or execution.
@@ -402,8 +339,7 @@ class CachedFunction[**P, R]:
         ValueTypeError
             If any non-ignored argument cannot be hashed.
         """
-        key = self._argument_digest(args, kwargs)
-        return self._version_dir / f"{key}.h5"
+        return self._entry(args, kwargs).path
 
     def invalidate(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
         """Remove the entry for the supplied call without opening it.
@@ -433,15 +369,7 @@ class CachedFunction[**P, R]:
         IsADirectoryError
             If the entry path is a directory.
         """
-        entry_path = self.path(*args, **kwargs)
-        self._check_directory_links()
-        if self._entry_stat(entry_path) is None:
-            return False
-        try:
-            entry_path.unlink()
-        except FileNotFoundError:
-            return False
-        return True
+        return self._entry(args, kwargs).invalidate()
 
     def cache_info(self) -> CacheInfo:
         """Count entry files and sum their sizes for the current version.
@@ -456,12 +384,7 @@ class CachedFunction[**P, R]:
             If the namespace or version path is a symbolic link, not a
             directory, or resolves outside the configured cache root.
         """
-        entries = 0
-        size_bytes = 0
-        for _, size in self._iter_entries():
-            entries += 1
-            size_bytes += size
-        return CacheInfo(entries, size_bytes)
+        return self._namespace.info()
 
     def clear(self) -> None:
         """Remove only thunk entry files for this function's current version.
@@ -478,33 +401,7 @@ class CachedFunction[**P, R]:
             If the namespace or version path is a symbolic link, not a
             directory, or resolves outside the configured cache root.
         """
-        for entry, _ in self._iter_entries():
-            entry.unlink(missing_ok=True)
-
-    def _iter_entries(self) -> Iterator[tuple[Path, int]]:
-        self._check_directory_links()
-        ver_dir = self._version_dir
-        if not ver_dir.exists():
-            return
-        if not ver_dir.is_dir():
-            raise StorageFormatError(
-                f"{ver_dir}: cache version path is not a directory"
-            )
-        root = self._directory.resolve()
-        resolved = ver_dir.resolve()
-        if resolved.parent.parent != root:
-            raise StorageFormatError(
-                f"{ver_dir}: cache directory escapes root {self._directory}"
-            )
-        for entry in ver_dir.iterdir():
-            if not _ENTRY_FILENAME.fullmatch(entry.name):
-                continue
-            try:
-                st = entry.lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(st.st_mode):
-                yield entry, st.st_size
+        self._namespace.clear()
 
 
 class _CacheDecorator(Protocol):

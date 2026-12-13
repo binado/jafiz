@@ -2,7 +2,8 @@
 
 from importlib.metadata import version
 
-from ._cache import CachedFunction, CacheInfo, cache
+from ._cache import CachedFunction, cache
+from ._entries import CacheInfo
 from ._errors import (
     DigestMismatchError,
     StorageFormatError,

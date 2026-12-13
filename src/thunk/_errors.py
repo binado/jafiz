@@ -1,5 +1,7 @@
 """Exception hierarchy for thunk."""
 
+__all__ = ["DigestMismatchError", "StorageFormatError", "ThunkError", "ValueTypeError"]
+
 
 class ThunkError(Exception):
     """Base class for runtime domain errors raised deliberately by thunk.
