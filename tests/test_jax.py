@@ -11,8 +11,9 @@ from test_fresh_process import run_fresh
 
 import thunk
 from thunk import _jax
-from thunk._digest import digest_arguments, digest_value, validate_result
+from thunk._digest import digest_arguments, digest_value
 from thunk._storage import read_entry, write_entry
+from thunk._values import validate_result
 
 if TYPE_CHECKING:
     import jax
@@ -40,7 +41,7 @@ def assert_array(actual: Any, expected: Any) -> None:
         np.testing.assert_array_equal(actual, expected)
 
 
-@pytest.mark.parametrize("dtype", sorted(_jax.NUMERIC_DTYPES, key=str))
+@pytest.mark.parametrize("dtype", sorted(_jax._NUMERIC_DTYPES, key=str))
 @pytest.mark.parametrize("shape", [(), (0,), (2, 0, 3), (2, 3)])
 def test_numeric_roundtrip(
     tmp_path: Path, dtype: np.dtype, shape: tuple[int, ...]
@@ -81,7 +82,7 @@ def test_nonfinite(tmp_path: Path, dtype: str) -> None:
         assert_array(identity(x), x)
 
 
-@pytest.mark.parametrize("implementation", list(_jax.KEY_SHAPES))
+@pytest.mark.parametrize("implementation", list(_jax._KEY_SHAPES))
 @pytest.mark.parametrize("shape", [(), (3,), (2, 3), (0,), (2, 0)])
 def test_key_roundtrip(
     tmp_path: Path, implementation: str, shape: tuple[int, ...]

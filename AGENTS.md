@@ -24,8 +24,10 @@ Tooling is uv + just. Python >= 3.12.
 Package is `src/thunk/`; private modules are underscore-prefixed and the public
 API is re-exported in `__init__.py` (`__all__`).
 
-- `_cache.py` — `cache` overloads, `CachedFunction[P, R]`, target/option validation, namespace confinement, binding, execution, and management methods
-- `_digest.py` — recursive length-framed SHA-256 encoder shared by argument and result hashing, plus zero-transfer result validation
+- `_cache.py` — `cache` overloads, `CachedFunction[P, R]`, target and option validation, argument binding, and function execution
+- `_entries.py` — `CacheNamespace` scopes entries to a function and version, `CacheEntry` manages one digest and file, and `CacheInfo` reports usage
+- `_values.py` — runtime value checks and result validation without device transfers
+- `_digest.py` — length-framed SHA-256 encoder shared by argument and result hashing
 - `_storage.py` — single-entry HDF5 writer/reader (`/result` tree with indexed dict children, `format_version`, `argument_digest`, `result_digest`)
 - `_jax.py` — optional lazy-imported JAX array and typed PRNG key support
 - `_atomic.py` — single-file atomic publication via temp file + `os.replace`
@@ -35,7 +37,7 @@ API is re-exported in `__init__.py` (`__all__`).
 
 - Type handling is strict: exact Python scalar/container types (`True`, `1`, and `1.0` stay distinct; no `list` ↔ `tuple` or subclass coercion).
 - Never evaluate function annotations, inspect function bodies, use `pickle`, or import classes from disk.
-- Keep NumPy-only usage free of JAX imports (`sys.modules.get("jax")` guard in `_digest.py`).
+- Keep NumPy-only usage free of JAX imports (`sys.modules.get("jax")` guard in `_jax.py`).
 - Runtime domain errors subclass `ThunkError` in `_errors.py` and are exported; decoration-time API misuse and call binding raise standard `TypeError` / `ValueError`.
 - Tests live in `tests/`; shared importable helpers live in `tests/helper_funcs.py`. Add a regression test with every fix.
 - Ruff rules: `E4 E7 E9 F I UP`, target py312. Keep `ty check` clean.

@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 import thunk
-from thunk._digest import digest_arguments, digest_value, validate_result
+from thunk._digest import digest_arguments, digest_value
+from thunk._values import validate_result
 
 
 @dataclass

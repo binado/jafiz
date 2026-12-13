@@ -7,6 +7,8 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
+__all__ = ["atomic_write"]
+
 type PathLike = str | os.PathLike[str]
 type Writer = Callable[[Path], None]
 

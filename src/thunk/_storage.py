@@ -3,7 +3,6 @@
 import json
 import math
 import re
-from dataclasses import dataclass
 from numbers import Integral
 from pathlib import Path
 from typing import Any
@@ -13,26 +12,16 @@ import numpy as np
 
 from . import _jax
 from ._atomic import atomic_write
-from ._digest import (
-    NUMPY_SCALAR_DTYPES,
-    NUMPY_SCALAR_TYPES,
-    Hasher,
-    encode_utf8,
-    is_jax_array,
-)
+from ._digest import Hasher
 from ._errors import DigestMismatchError, StorageFormatError, ThunkError, ValueTypeError
+from ._values import is_numpy_scalar, numpy_scalar_dtype
+
+__all__ = ["read_entry", "write_entry"]
 
 FORMAT_VERSION = 1
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _NONFINITE = {"NaN": math.nan, "Infinity": math.inf, "-Infinity": -math.inf}
-
-
-@dataclass(frozen=True, slots=True)
-class _JaxHost:
-    data: np.ndarray
-    kind: str
-    implementation: str | None
-    path: str
+_SCALAR_TYPES = {tp.__name__: tp for tp in (bool, int, float, str)}
 
 
 def _attr(obj: Any, name: str, where: Any) -> Any:
@@ -49,29 +38,21 @@ def _require_hex64(value: Any, where: Any, name: str) -> str:
     return value
 
 
-# -- scalars -------------------------------------------------------------
-
-
-def _encode_scalar(value: Any) -> str:
+def _write_scalar(parent: h5py.Group, name: str, value: Any) -> None:
+    group = _group(parent, name, "scalar")
+    group.attrs["type"] = type(value).__name__
     if type(value) is float and not math.isfinite(value):
         value = (
             "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
         )
-    return json.dumps(value, allow_nan=False)
-
-
-def _write_scalar(parent: h5py.Group, name: str, value: Any) -> None:
-    g = parent.create_group(name)
-    g.attrs["kind"] = "scalar"
-    g.attrs["type"] = type(value).__name__
-    g.attrs["value"] = _encode_scalar(value)
+    group.attrs["value"] = json.dumps(value, allow_nan=False)
 
 
 def _read_scalar(g: h5py.Group, where: str) -> Any:
     type_name = _attr(g, "type", where)
     if not isinstance(type_name, str):
         raise StorageFormatError(f"{where}: malformed scalar type {type_name!r}")
-    tp = {"bool": bool, "int": int, "float": float, "str": str}.get(type_name)
+    tp = _SCALAR_TYPES.get(type_name)
     if tp is None:
         raise StorageFormatError(f"{where}: unknown scalar type {type_name!r}")
     raw = _attr(g, "value", where)
@@ -88,9 +69,6 @@ def _read_scalar(g: h5py.Group, where: str) -> Any:
             f"{where}: stored {type(value).__name__} where {tp.__name__} is expected"
         )
     return value
-
-
-# -- arrays --------------------------------------------------------------
 
 
 def _write_array(parent: h5py.Group, name: str, value: np.ndarray) -> None:
@@ -138,9 +116,6 @@ def _read_array(ds: h5py.Dataset, where: str) -> np.ndarray:
     return data
 
 
-# -- groups & recursive tree ---------------------------------------------
-
-
 def _group(parent: h5py.Group, name: str, kind: str) -> h5py.Group:
     g = parent.create_group(name)
     g.attrs["kind"] = kind
@@ -160,188 +135,222 @@ def _indexed(g: h5py.Group, where: str) -> list[Any]:
     return [g[n] for n in order]
 
 
-def _write_node(
-    parent: h5py.Group,
-    name: str,
-    value: Any,
-    path: str,
-    hasher: Hasher,
-    stack: tuple[int, ...] = (),
-) -> None:
-    if value is None:
-        _group(parent, name, "none")
-        hasher.feed_none()
-        return
-    tp = type(value)
-    if tp is bool:
-        hasher.feed_bool(value)
-        _write_scalar(parent, name, value)
-        return
-    if tp is int:
-        hasher.feed_int(value)
-        _write_scalar(parent, name, value)
-        return
-    if tp is float:
-        hasher.feed_float(value)
-        _write_scalar(parent, name, value)
-        return
-    if tp is str:
-        hasher.feed_str(value, path)
-        _write_scalar(parent, name, value)
-        return
-    if tp is np.ndarray:
-        hasher.feed_numpy_array(value, path)
-        _write_array(parent, name, value)
-        return
-    if tp in NUMPY_SCALAR_TYPES:
-        hasher.feed_numpy_scalar(value)
-        ds = parent.create_dataset(name, data=value)
-        ds.attrs["numpy_scalar_dtype"] = value.dtype.char
-        return
-    if is_jax_array(value):
+class _Writer:
+    def __init__(self) -> None:
+        self._hasher = Hasher()
+        self._ancestors: set[int] = set()
+
+    def write(self, file: h5py.File, result: Any, argument_digest: str) -> None:
+        self._write_node(file, "result", result, "result")
+        file.attrs["format_version"] = FORMAT_VERSION
+        file.attrs["argument_digest"] = argument_digest
+        file.attrs["result_digest"] = self._hasher.hexdigest()
+
+    def _write_node(self, parent: h5py.Group, name: str, value: Any, path: str) -> None:
+        tp = type(value)
+        if value is None:
+            _group(parent, name, "none")
+            self._hasher.feed_none()
+        elif _SCALAR_TYPES.get(tp.__name__) is tp:
+            self._hasher.feed(value, path)
+            _write_scalar(parent, name, value)
+        elif tp is np.ndarray:
+            self._hasher.feed_numpy_array(value, path)
+            _write_array(parent, name, value)
+        elif is_numpy_scalar(value):
+            self._hasher.feed_numpy_scalar(value)
+            ds = parent.create_dataset(name, data=value)
+            ds.attrs["numpy_scalar_dtype"] = value.dtype.char
+        elif _jax.is_array(value):
+            self._write_jax(parent, name, value, path)
+        elif tp is list or tp is tuple or tp is dict:
+            self._write_container(parent, name, value, path)
+        else:
+            raise ValueTypeError(f"{path}: unsupported value type {tp.__name__}")
+
+    def _write_jax(self, parent: h5py.Group, name: str, value: Any, path: str) -> None:
         data, implementation = _jax.to_host(value, path)
-        hasher.feed_jax_host(data, implementation)
+        self._hasher.feed_jax_host(data, implementation)
         ds = parent.create_dataset(name, data=data)
         ds.attrs["jax_kind"] = "prng_key" if implementation is not None else "array"
         if implementation is not None:
             ds.attrs["jax_impl"] = implementation
-        return
-    if tp is list or tp is tuple:
-        if id(value) in stack:
+
+    def _write_container(
+        self, parent: h5py.Group, name: str, value: Any, path: str
+    ) -> None:
+        identity = id(value)
+        if identity in self._ancestors:
             raise ValueTypeError(f"{path}: cycle in runtime value")
-        next_stack = (*stack, id(value))
-        g = _group(parent, name, tp.__name__)
-        if tp is list:
-            hasher.feed_list_start(len(value))
+        self._ancestors.add(identity)
+        kind = type(value).__name__
+        group = _group(parent, name, kind)
+        if kind == "dict":
+            self._write_dict(group, value, path)
         else:
-            hasher.feed_tuple_start(len(value))
+            self._write_sequence(group, kind, value, path)
+        self._ancestors.remove(identity)
+
+    def _write_sequence(
+        self,
+        group: h5py.Group,
+        kind: str,
+        value: list[Any] | tuple[Any, ...],
+        path: str,
+    ) -> None:
+        if kind == "list":
+            self._hasher.feed_list_start(len(value))
+        else:
+            self._hasher.feed_tuple_start(len(value))
         for i, item in enumerate(value):
-            _write_node(g, str(i), item, f"{path}[{i}]", hasher, next_stack)
-        if tp is list:
-            hasher.feed_list_end()
+            self._write_node(group, str(i), item, f"{path}[{i}]")
+        if kind == "list":
+            self._hasher.feed_list_end()
         else:
-            hasher.feed_tuple_end()
-        return
-    if tp is dict:
-        if id(value) in stack:
-            raise ValueTypeError(f"{path}: cycle in runtime value")
-        next_stack = (*stack, id(value))
-        g = _group(parent, name, "dict")
-        hasher.feed_dict_start(len(value))
+            self._hasher.feed_tuple_end()
+
+    def _write_dict(self, group: h5py.Group, value: dict[str, Any], path: str) -> None:
+        self._hasher.feed_dict_start(len(value))
         keys: list[str] = []
-        for i, (k, item) in enumerate(value.items()):
-            if type(k) is not str:
-                raise ValueTypeError(f"{path}.<key>: expected str, got {k!r}")
-            encode_utf8(k, f"{path}.<key>")
-            hasher.feed_str(k, f"{path}.<key>")
-            keys.append(k)
-            _write_node(g, str(i), item, f"{path}[{k!r}]", hasher, next_stack)
-        hasher.feed_dict_end()
-        g.attrs["keys"] = json.dumps(keys, allow_nan=False)
-        return
-    raise ValueTypeError(f"{path}: unsupported value type {tp.__name__}")
+        for i, (key, item) in enumerate(value.items()):
+            if type(key) is not str:
+                raise ValueTypeError(f"{path}.<key>: expected str, got {key!r}")
+            self._hasher.feed_str(key, f"{path}.<key>")
+            keys.append(key)
+            self._write_node(group, str(i), item, f"{path}[{key!r}]")
+        self._hasher.feed_dict_end()
+        group.attrs["keys"] = json.dumps(keys, allow_nan=False)
 
 
-def _read_node(obj: Any, where: str, hasher: Hasher) -> tuple[Any, bool]:
-    if isinstance(obj, h5py.Dataset):
-        if "jax_kind" in obj.attrs:
-            kind = _attr(obj, "jax_kind", where)
-            if not isinstance(kind, str) or kind not in ("array", "prng_key"):
-                raise StorageFormatError(f"{where}: unsupported jax_kind {kind!r}")
-            if kind == "prng_key":
-                impl = _attr(obj, "jax_impl", where)
-                if not isinstance(impl, str) or impl not in _jax.KEY_SHAPES:
-                    raise StorageFormatError(
-                        f"{where}: unsupported PRNG implementation {impl!r}"
-                    )
-            else:
-                if "jax_impl" in obj.attrs:
-                    raise StorageFormatError(
-                        f"{where}: unexpected jax_impl on numeric JAX array"
-                    )
-                impl = None
-            if obj.dtype.kind == "O":
-                raise StorageFormatError(
-                    f"{where}: object/variable-length datasets are unsupported"
-                )
-            if obj.shape is None:
-                raise StorageFormatError(f"{where}: invalid JAX shape")
-            data = np.asarray(obj[()])
-            if impl is not None:
-                key_shape = _jax.KEY_SHAPES[impl]
-                if (
-                    data.dtype != np.dtype("uint32")
-                    or data.ndim < len(key_shape)
-                    or data.shape[-len(key_shape) :] != key_shape
-                ):
-                    raise StorageFormatError(
-                        f"{where}: malformed PRNG key payload; "
-                        f"expected uint32 with trailing shape {key_shape}"
-                    )
-            elif data.dtype not in _jax.NUMERIC_DTYPES:
-                raise StorageFormatError(
-                    f"{where}: unsupported JAX payload dtype {data.dtype}"
-                )
-            hasher.feed_jax_host(data, impl)
-            return _JaxHost(data, kind, impl, where), True
-        if "jax_impl" in obj.attrs:
+class _Reader:
+    def __init__(self) -> None:
+        self._hasher = Hasher()
+        self.has_jax = False
+
+    def read(self, file: h5py.File, path: Path, expected_argument_digest: str) -> Any:
+        version = _attr(file, "format_version", path)
+        if (
+            not isinstance(version, Integral)
+            or isinstance(version, bool)
+            or int(version) != FORMAT_VERSION
+        ):
+            raise StorageFormatError(
+                f"{path}: unsupported format_version {version!r} "
+                f"(expected {FORMAT_VERSION})"
+            )
+        argument_digest = _require_hex64(
+            _attr(file, "argument_digest", path), path, "argument_digest"
+        )
+        if argument_digest != expected_argument_digest:
+            raise DigestMismatchError(
+                f"{path}: argument_digest disagrees with requested entry"
+            )
+        expected_result_digest = _require_hex64(
+            _attr(file, "result_digest", path), path, "result_digest"
+        )
+        if list(file.keys()) != ["result"]:
+            raise StorageFormatError(f"{path}: expected single root entry 'result'")
+        if not isinstance(file.get("result", getlink=True), h5py.HardLink):
+            raise StorageFormatError(f"{path}: root 'result' must be a hard link")
+        value = self._read_node(file["result"], "result")
+        if self._hasher.hexdigest() != expected_result_digest:
+            raise DigestMismatchError(
+                f"{path}: result_digest disagrees with stored content"
+            )
+        return value
+
+    def _read_node(self, obj: Any, where: str) -> Any:
+        if isinstance(obj, h5py.Dataset):
+            return self._read_dataset(obj, where)
+        if not isinstance(obj, h5py.Group):
+            raise StorageFormatError(f"{where}: unsupported HDF5 object")
+        kind = _attr(obj, "kind", where)
+        if kind == "none":
+            if len(obj):
+                raise StorageFormatError(f"{where}: none has children")
+            self._hasher.feed_none()
+            return None
+        if kind == "scalar":
+            if len(obj):
+                raise StorageFormatError(f"{where}: scalar has children")
+            value = _read_scalar(obj, where)
+            self._feed_scalar(value, where)
+            return value
+        if kind in ("list", "tuple"):
+            return self._read_sequence(obj, kind, where)
+        if kind == "dict":
+            return self._read_dict(obj, where)
+        raise StorageFormatError(f"{where}: unknown node kind {kind!r}")
+
+    def _feed_scalar(self, value: Any, where: str) -> None:
+        try:
+            self._hasher.feed(value, where)
+        except ValueTypeError as exc:
+            raise StorageFormatError(str(exc)) from exc
+
+    def _read_dataset(self, ds: h5py.Dataset, where: str) -> Any:
+        if "jax_kind" in ds.attrs:
+            return self._read_jax(ds, where)
+        if "jax_impl" in ds.attrs:
             raise StorageFormatError(f"{where}: missing jax_kind attribute")
-        if "numpy_scalar_dtype" in obj.attrs:
-            code = _attr(obj, "numpy_scalar_dtype", where)
-            dtype = NUMPY_SCALAR_DTYPES.get(code) if isinstance(code, str) else None
-            if dtype is None or obj.shape != () or obj.dtype.newbyteorder("=") != dtype:
+        if "numpy_scalar_dtype" in ds.attrs:
+            code = _attr(ds, "numpy_scalar_dtype", where)
+            dtype = numpy_scalar_dtype(code) if isinstance(code, str) else None
+            if dtype is None or ds.shape != () or ds.dtype.newbyteorder("=") != dtype:
                 raise StorageFormatError(f"{where}: malformed NumPy scalar dataset")
-            value = np.asarray(obj[()], dtype=dtype)[()]
-            hasher.feed_numpy_scalar(value)
-            return value, False
-        arr = _read_array(obj, where)
-        hasher.feed_numpy_array(arr, where)
-        return arr, False
-    if not isinstance(obj, h5py.Group):
-        raise StorageFormatError(f"{where}: unsupported HDF5 object")
-    kind = _attr(obj, "kind", where)
-    if kind == "none":
-        if len(obj):
-            raise StorageFormatError(f"{where}: none has children")
-        hasher.feed_none()
-        return None, False
-    if kind == "scalar":
-        if len(obj):
-            raise StorageFormatError(f"{where}: scalar has children")
-        value = _read_scalar(obj, where)
-        tp = type(value)
-        if tp is bool:
-            hasher.feed_bool(value)
-        elif tp is int:
-            hasher.feed_int(value)
-        elif tp is float:
-            hasher.feed_float(value)
+            value = np.asarray(ds[()], dtype=dtype)[()]
+            self._hasher.feed_numpy_scalar(value)
+            return value
+        array = _read_array(ds, where)
+        self._hasher.feed_numpy_array(array, where)
+        return array
+
+    def _read_jax(self, ds: h5py.Dataset, where: str) -> _jax.HostArray:
+        kind = _attr(ds, "jax_kind", where)
+        if not isinstance(kind, str) or kind not in ("array", "prng_key"):
+            raise StorageFormatError(f"{where}: unsupported jax_kind {kind!r}")
+        if kind == "prng_key":
+            implementation = _jax.validate_key_implementation(
+                _attr(ds, "jax_impl", where), where
+            )
         else:
-            try:
-                hasher.feed_str(value, where)
-            except ValueTypeError as exc:
-                raise StorageFormatError(str(exc)) from exc
-        return value, False
-    if kind in ("list", "tuple"):
-        children = _indexed(obj, where)
+            if "jax_impl" in ds.attrs:
+                raise StorageFormatError(
+                    f"{where}: unexpected jax_impl on numeric JAX array"
+                )
+            implementation = None
+        if ds.dtype.kind == "O":
+            raise StorageFormatError(
+                f"{where}: object/variable-length datasets are unsupported"
+            )
+        if ds.shape is None:
+            raise StorageFormatError(f"{where}: invalid JAX shape")
+        data = np.asarray(ds[()])
+        payload = _jax.HostArray(data, implementation, where)
+        self._hasher.feed_jax_host(data, implementation)
+        self.has_jax = True
+        return payload
+
+    def _read_sequence(
+        self, group: h5py.Group, kind: str, where: str
+    ) -> list[Any] | tuple[Any, ...]:
+        children = _indexed(group, where)
         if kind == "list":
-            hasher.feed_list_start(len(children))
+            self._hasher.feed_list_start(len(children))
         else:
-            hasher.feed_tuple_start(len(children))
-        items: list[Any] = []
-        has_jax = False
-        for i, child in enumerate(children):
-            item, child_jax = _read_node(child, f"{where}[{i}]", hasher)
-            items.append(item)
-            has_jax = has_jax or child_jax
+            self._hasher.feed_tuple_start(len(children))
+        items = [
+            self._read_node(child, f"{where}[{i}]") for i, child in enumerate(children)
+        ]
         if kind == "list":
-            hasher.feed_list_end()
-            return items, has_jax
-        hasher.feed_tuple_end()
-        return tuple(items), has_jax
-    if kind == "dict":
-        children = _indexed(obj, where)
-        raw_keys = _attr(obj, "keys", where)
+            self._hasher.feed_list_end()
+            return items
+        self._hasher.feed_tuple_end()
+        return tuple(items)
+
+    def _read_dict(self, group: h5py.Group, where: str) -> dict[str, Any]:
+        children = _indexed(group, where)
+        raw_keys = _attr(group, "keys", where)
         if not isinstance(raw_keys, str):
             raise StorageFormatError(f"{where}: malformed dict keys")
         try:
@@ -351,29 +360,22 @@ def _read_node(obj: Any, where: str, hasher: Hasher) -> tuple[Any, bool]:
         if (
             not isinstance(keys, list)
             or len(keys) != len(children)
-            or not all(type(k) is str for k in keys)
+            or not all(type(key) is str for key in keys)
             or len(set(keys)) != len(keys)
         ):
             raise StorageFormatError(f"{where}: invalid dict keys")
-        hasher.feed_dict_start(len(keys))
+        self._hasher.feed_dict_start(len(keys))
         result: dict[str, Any] = {}
-        has_jax = False
         for key, child in zip(keys, children, strict=True):
-            try:
-                hasher.feed_str(key, f"{where}.<key>")
-            except ValueTypeError as exc:
-                raise StorageFormatError(str(exc)) from exc
-            value, child_jax = _read_node(child, f"{where}[{key!r}]", hasher)
-            result[key] = value
-            has_jax = has_jax or child_jax
-        hasher.feed_dict_end()
-        return result, has_jax
-    raise StorageFormatError(f"{where}: unknown node kind {kind!r}")
+            self._feed_scalar(key, f"{where}.<key>")
+            result[key] = self._read_node(child, f"{where}[{key!r}]")
+        self._hasher.feed_dict_end()
+        return result
 
 
 def _materialize_jax(value: Any) -> Any:
-    if isinstance(value, _JaxHost):
-        return _jax.from_host(value.data, value.kind, value.implementation, value.path)
+    if isinstance(value, _jax.HostArray):
+        return value.restore()
     tp = type(value)
     if tp is list:
         return [_materialize_jax(item) for item in value]
@@ -388,12 +390,8 @@ def write_entry(path: Path, result: Any, argument_digest: str) -> None:
     """Write ``result`` and metadata to a temporary HDF5 file, then replace ``path``."""
 
     def write(temp: Path) -> None:
-        hasher = Hasher()
-        with h5py.File(temp, "w") as f:
-            _write_node(f, "result", result, "result", hasher)
-            f.attrs["format_version"] = FORMAT_VERSION
-            f.attrs["argument_digest"] = argument_digest
-            f.attrs["result_digest"] = hasher.hexdigest()
+        with h5py.File(temp, "w") as file:
+            _Writer().write(file, result, argument_digest)
 
     atomic_write(path, write)
 
@@ -401,44 +399,16 @@ def write_entry(path: Path, result: Any, argument_digest: str) -> None:
 def read_entry(path: Path, expected_argument_digest: str) -> Any:
     """Read, validate, and verify a cached HDF5 entry."""
     try:
-        f = h5py.File(path, "r")
+        file = h5py.File(path, "r")
     except (FileNotFoundError, IsADirectoryError, PermissionError):
         raise
     except OSError as exc:
         raise StorageFormatError(f"{path}: not a readable HDF5 file: {exc}") from exc
 
-    with f:
+    reader = _Reader()
+    with file:
         try:
-            version = _attr(f, "format_version", path)
-            if (
-                not isinstance(version, Integral)
-                or isinstance(version, bool)
-                or int(version) != FORMAT_VERSION
-            ):
-                raise StorageFormatError(
-                    f"{path}: unsupported format_version {version!r} "
-                    f"(expected {FORMAT_VERSION})"
-                )
-            argument_digest = _require_hex64(
-                _attr(f, "argument_digest", path), path, "argument_digest"
-            )
-            if argument_digest != expected_argument_digest:
-                raise DigestMismatchError(
-                    f"{path}: argument_digest disagrees with requested entry"
-                )
-            expected_result_digest = _require_hex64(
-                _attr(f, "result_digest", path), path, "result_digest"
-            )
-            if list(f.keys()) != ["result"]:
-                raise StorageFormatError(f"{path}: expected single root entry 'result'")
-            if not isinstance(f.get("result", getlink=True), h5py.HardLink):
-                raise StorageFormatError(f"{path}: root 'result' must be a hard link")
-            hasher = Hasher()
-            host_value, has_jax = _read_node(f["result"], "result", hasher)
-            if hasher.hexdigest() != expected_result_digest:
-                raise DigestMismatchError(
-                    f"{path}: result_digest disagrees with stored content"
-                )
+            host_value = reader.read(file, path, expected_argument_digest)
         except ThunkError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
@@ -446,4 +416,4 @@ def read_entry(path: Path, expected_argument_digest: str) -> Any:
                 f"{path}: malformed stored structure: {exc}"
             ) from exc
 
-    return _materialize_jax(host_value) if has_jax else host_value
+    return _materialize_jax(host_value) if reader.has_jax else host_value
