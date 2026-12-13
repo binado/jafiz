@@ -1,6 +1,5 @@
 """Optional JAX integration; importing this module never imports JAX."""
 
-import sys
 from typing import Any
 
 import numpy as np
@@ -38,11 +37,6 @@ KEY_SHAPES = {
     "rbg": (4,),
     "unsafe_rbg": (4,),
 }
-
-
-def is_annotation(tp: Any) -> bool:
-    jax = sys.modules.get("jax")
-    return jax is not None and tp is getattr(jax, "Array", None)
 
 
 def validate(value: Any, path: str) -> str | None:

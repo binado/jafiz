@@ -6,6 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Refactored `thunk` around persistent disk memoization with
+  `@thunk.cache` and `CachedFunction[P, R]`.
+  - Support bare `@thunk.cache`, configured
+    `@thunk.cache(directory=..., version=..., ignore=...)`, and functional
+    `thunk.cache(f, ...)` with typed `refresh`, `exists`, `path`, and `clear`
+    management methods.
+  - Organize cache entries under
+    `<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5` (default
+    directory `.thunk`, version `"1"`).
+  - Hash runtime arguments directly in signature order (including variadic
+    `*args`/`**kwargs` and dataclass instances) with a shared length-framed
+    SHA-256 encoder; store only the `/result` tree plus `format_version`,
+    `argument_digest`, and `result_digest` root attributes in a single HDF5
+    entry file using indexed children for arbitrary dictionary keys.
+  - Dropped the `pydantic` runtime dependency; retained `numpy` and `h5py`
+    with optional `thunk[jax]`.
+
+### Removed
+
+- **Breaking:** Removed the general persistence API: `thunk.fn`,
+  `FunctionPersistence`, `Data`, `Static`, `Skip`, `DataSerializer`,
+  `DataDeserializer`, `DataValidator`, `Extras`, `Missing`, explicit input/opts
+  save/load, lockfiles, and superseded error classes (`SpecError`,
+  `SchemaMismatchError`, `SerializerContractError`, `OutputCodecError`,
+  `ReconstructionError`). There is no compatibility layer or automatic
+  migration from 0.2.x caches.
+
 ## [0.2.0] - 2026-10-07
 
 ### Added

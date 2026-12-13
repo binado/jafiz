@@ -3,9 +3,10 @@
 import contextlib
 import os
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 
+type PathLike = str | os.PathLike[str]
 type Writer = Callable[[Path], None]
 
 
@@ -30,30 +31,13 @@ def _publish(temp: Path, dest: Path) -> None:
     os.replace(temp, dest)
 
 
-def atomic_write(path: os.PathLike[str] | str, writer: Writer) -> None:
-    publish_all([(path, writer)])
-
-
-def publish_all(items: Sequence[tuple[os.PathLike[str] | str, Writer]]) -> None:
-    """Encode every item to a temp file, then replace the destinations.
-
-    No destination is touched unless every writer succeeds. The replacements
-    themselves are sequential, so they are not one transaction.
-    """
-    dests = [Path(p) for p, _ in items]
-    resolved = [d.resolve() for d in dests]
-    if len(set(resolved)) != len(resolved):
-        raise ValueError("destination paths must be distinct")
-
-    temps: list[Path] = []
+def atomic_write(path: PathLike, writer: Writer) -> None:
+    """Write to a temp file in the destination directory, then atomically replace."""
+    dest = Path(path)
+    temp = _new_temp(dest)
     try:
-        for dest, (_, writer) in zip(dests, items, strict=True):
-            temp = _new_temp(dest)
-            temps.append(temp)
-            writer(temp)
-        for temp, dest in zip(temps, dests, strict=True):
-            _publish(temp, dest)
+        writer(temp)
+        _publish(temp, dest)
     finally:
-        for temp in temps:
-            with contextlib.suppress(FileNotFoundError):
-                temp.unlink()
+        with contextlib.suppress(FileNotFoundError):
+            temp.unlink()

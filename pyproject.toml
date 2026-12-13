@@ -1,7 +1,7 @@
 [project]
 name = "thunk"
 version = "0.2.0"
-description = "Generate automatic save and load methods for functions that manipulate arrays"
+description = "Persistent disk memoization for scientific Python functions"
 readme = "README.md"
 license = "MIT"
 authors = [
@@ -11,10 +11,9 @@ requires-python = ">=3.12"
 dependencies = [
     "h5py>=3.16.0",
     "numpy>=2.5.3",
-    "pydantic>=2.13.5",
 ]
 license-files = ["LICENSE"]
-keywords = ["hdf5", "json", "numpy", "persistence", "serialization", "type-annotations"]
+keywords = ["caching", "hdf5", "memoization", "numpy", "persistence", "scientific-python"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

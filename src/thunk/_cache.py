@@ -1,0 +1,315 @@
+"""Persistent disk memoization decorator and CachedFunction wrapper."""
+
+import functools
+import inspect
+import os
+import re
+import stat
+import sys
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any, Protocol, overload
+
+from . import _digest, _storage
+from ._atomic import PathLike
+from ._errors import StorageFormatError
+
+_SAFE_VERSION = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+_ENTRY_FILENAME = re.compile(r"^[0-9a-f]{64}\.h5$")
+
+
+def _validate_directory(directory: PathLike) -> Path:
+    try:
+        raw = os.fspath(directory)
+    except TypeError as exc:
+        raise TypeError("directory must be a string or path-like object") from exc
+    if not isinstance(raw, str):
+        raise TypeError("directory must be a string or path-like object")
+    if not raw or "\x00" in raw:
+        raise ValueError(f"invalid cache directory: {directory!r}")
+    return Path(raw)
+
+
+def _validate_version(version: str) -> str:
+    if type(version) is not str:
+        raise TypeError(f"version must be a str, got {type(version).__name__}")
+    if not _SAFE_VERSION.fullmatch(version):
+        raise ValueError(
+            f"version must be a single safe path component, got {version!r}"
+        )
+    return version
+
+
+def _normalize_ignore(ignore: Iterable[str]) -> tuple[str, ...]:
+    if isinstance(ignore, (str, bytes)):
+        raise TypeError("ignore must be an iterable of parameter names, not a string")
+    names: list[str] = []
+    for item in ignore:
+        if type(item) is not str:
+            raise TypeError(
+                f"ignored parameter name must be a str, got {type(item).__name__}"
+            )
+        names.append(item)
+    return tuple(names)
+
+
+def _build_namespace(function: Any) -> str:
+    module = getattr(function, "__module__", None)
+    qualname = getattr(function, "__qualname__", None)
+    if not isinstance(module, str) or not module:
+        raise ValueError("cached function must have a stable __module__")
+    if not isinstance(qualname, str) or not qualname:
+        raise ValueError("cached function must have a stable __qualname__")
+    if getattr(function, "__name__", None) == "<lambda>":
+        raise ValueError("thunk.cache does not support lambda functions")
+    if not all(part.isidentifier() for part in module.split(".")):
+        raise ValueError(f"unsafe or unstable function __module__: {module!r}")
+    qual_parts = qualname.split(".")
+    if "<lambda>" in qual_parts:
+        raise ValueError("thunk.cache does not support lambda functions")
+    if not all(part == "<locals>" or part.isidentifier() for part in qual_parts):
+        raise ValueError(f"unsafe or unstable function __qualname__: {qualname!r}")
+    namespace = f"{module}.{qualname}"
+    if (
+        namespace in (".", "..")
+        or "/" in namespace
+        or "\\" in namespace
+        or "\x00" in namespace
+        or Path(namespace).parts != (namespace,)
+    ):
+        raise ValueError(f"unsafe function namespace: {namespace!r}")
+    return namespace
+
+
+def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
+    if not callable(function):
+        raise TypeError(
+            f"thunk.cache expects a callable, got {type(function).__name__}"
+        )
+    if isinstance(function, type):
+        raise TypeError("thunk.cache does not support classes")
+    if isinstance(function, CachedFunction):
+        raise TypeError("thunk.cache target is already a CachedFunction")
+    if inspect.ismethod(function):
+        raise TypeError("thunk.cache does not support bound methods")
+    if inspect.isbuiltin(function):
+        raise TypeError("thunk.cache does not support built-in callables")
+    if not inspect.isroutine(function):
+        raise TypeError(
+            "thunk.cache requires a synchronous Python function, "
+            f"got {type(function).__name__}"
+        )
+    unwrapped = inspect.unwrap(function)
+    if not inspect.isfunction(unwrapped):
+        raise TypeError(
+            "thunk.cache requires a synchronous Python function, "
+            f"got {type(function).__name__}"
+        )
+    for target in (function, unwrapped):
+        if inspect.iscoroutinefunction(target):
+            raise TypeError("thunk.cache does not support async functions")
+        if inspect.isgeneratorfunction(target):
+            raise TypeError("thunk.cache does not support generator functions")
+        if inspect.isasyncgenfunction(target):
+            raise TypeError("thunk.cache does not support async generator functions")
+    try:
+        if sys.version_info >= (3, 14):
+            from annotationlib import Format
+
+            signature = inspect.signature(function, annotation_format=Format.STRING)
+        else:
+            signature = inspect.signature(function)
+    except (ValueError, TypeError) as exc:
+        raise TypeError(f"cannot inspect signature: {exc}") from exc
+    namespace = _build_namespace(function)
+    return signature, namespace
+
+
+class CachedFunction[**P, R]:
+    """A synchronous Python function wrapped with persistent disk memoization."""
+
+    __wrapped__: Callable[P, R]
+    __name__: str
+    __qualname__: str
+    __module__: str
+    __doc__: str | None
+
+    def __init__(
+        self,
+        function: Callable[P, R],
+        *,
+        directory: Path,
+        version: str,
+        ignore: tuple[str, ...],
+    ) -> None:
+        signature, namespace = _validate_target(function)
+        unknown = [name for name in ignore if name not in signature.parameters]
+        if unknown:
+            raise ValueError(
+                f"ignored parameter(s) not in signature {signature}: {', '.join(repr(n) for n in unknown)}"
+            )
+        functools.update_wrapper(self, function)
+        self._function = function
+        self._signature = signature
+        self._directory = directory
+        self._namespace = namespace
+        self._version = version
+        self._ignore = frozenset(ignore)
+
+    def __repr__(self) -> str:
+        return (
+            f"<CachedFunction {self._namespace} "
+            f"version={self._version!r} directory={str(self._directory)!r}>"
+        )
+
+    @property
+    def _namespace_dir(self) -> Path:
+        return self._directory / self._namespace
+
+    @property
+    def _version_dir(self) -> Path:
+        return self._namespace_dir / self._version
+
+    def _check_directory_links(self) -> None:
+        if self._namespace_dir.is_symlink() or self._version_dir.is_symlink():
+            raise StorageFormatError(
+                f"{self._version_dir}: refusing to use cache through symbolic link"
+            )
+
+    def _argument_digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+        bound = self._signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        if self._ignore:
+            arguments = {
+                name: value
+                for name, value in bound.arguments.items()
+                if name not in self._ignore
+            }
+        else:
+            arguments = bound.arguments
+        return _digest.digest_arguments(arguments)
+
+    def _compute_and_store(
+        self,
+        entry_path: Path,
+        argument_digest: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> R:
+        result = self._function(*args, **kwargs)
+        _digest.validate_result(result)
+        self._check_directory_links()
+        self._version_dir.mkdir(parents=True, exist_ok=True)
+        _storage.write_entry(entry_path, result, argument_digest)
+        return result
+
+    def __call__(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        """Load and verify a cached result, or compute and atomically publish on a miss."""
+        key = self._argument_digest(args, kwargs)
+        self._check_directory_links()
+        entry_path = self._version_dir / f"{key}.h5"
+        try:
+            st = entry_path.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISDIR(st.st_mode):
+                raise IsADirectoryError(entry_path)
+            if not stat.S_ISREG(st.st_mode):
+                raise StorageFormatError(
+                    f"{entry_path}: cache entry is not a regular file"
+                )
+            try:
+                return _storage.read_entry(entry_path, key)
+            except FileNotFoundError:
+                pass
+        return self._compute_and_store(entry_path, key, args, kwargs)
+
+    def refresh(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        """Always compute and atomically replace only this entry on success."""
+        key = self._argument_digest(args, kwargs)
+        self._check_directory_links()
+        entry_path = self._version_dir / f"{key}.h5"
+        return self._compute_and_store(entry_path, key, args, kwargs)
+
+    def exists(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
+        """Check for a regular entry file without reading or validating its contents."""
+        entry_path = self.path(*args, **kwargs)
+        self._check_directory_links()
+        try:
+            st = entry_path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return stat.S_ISREG(st.st_mode)
+
+    def path(self, /, *args: P.args, **kwargs: P.kwargs) -> Path:
+        """Derive the entry path without filesystem writes or execution."""
+        key = self._argument_digest(args, kwargs)
+        return self._version_dir / f"{key}.h5"
+
+    def clear(self) -> None:
+        """Remove only thunk entry files for this function's current version."""
+        self._check_directory_links()
+        ver_dir = self._version_dir
+        if not ver_dir.exists():
+            return
+        if not ver_dir.is_dir():
+            raise StorageFormatError(
+                f"{ver_dir}: cache version path is not a directory"
+            )
+        root = self._directory.resolve()
+        resolved = ver_dir.resolve()
+        if resolved.parent.parent != root:
+            raise StorageFormatError(
+                f"{ver_dir}: cache directory escapes root {self._directory}"
+            )
+        for entry in ver_dir.iterdir():
+            if entry.is_symlink():
+                continue
+            if entry.is_file() and _ENTRY_FILENAME.fullmatch(entry.name):
+                entry.unlink(missing_ok=True)
+
+
+class _CacheDecorator(Protocol):
+    def __call__[**P, R](self, function: Callable[P, R], /) -> CachedFunction[P, R]: ...
+
+
+@overload
+def cache[**P, R](
+    function: Callable[P, R],
+    /,
+    *,
+    directory: PathLike = ".thunk",
+    version: str = "1",
+    ignore: Iterable[str] = (),
+) -> CachedFunction[P, R]: ...
+
+
+@overload
+def cache(
+    function: None = None,
+    /,
+    *,
+    directory: PathLike = ".thunk",
+    version: str = "1",
+    ignore: Iterable[str] = (),
+) -> _CacheDecorator: ...
+
+
+def cache(
+    function: Callable[..., Any] | None = None,
+    /,
+    *,
+    directory: PathLike = ".thunk",
+    version: str = "1",
+    ignore: Iterable[str] = (),
+) -> CachedFunction[Any, Any] | _CacheDecorator:
+    """Persistently memoize a deterministic synchronous Python function on disk."""
+    root = _validate_directory(directory)
+    ver = _validate_version(version)
+    ignored = _normalize_ignore(ignore)
+
+    def decorate[**P, R](target: Callable[P, R], /) -> CachedFunction[P, R]:
+        return CachedFunction(target, directory=root, version=ver, ignore=ignored)
+
+    return decorate if function is None else decorate(function)
