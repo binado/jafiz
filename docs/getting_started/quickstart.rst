@@ -37,7 +37,7 @@ single HDF5 file:
 
 .. code-block:: text
 
-   .thunk/__main__.mean_spectrum/1/<argument-sha256>.h5
+   .thunk/__main__.mean_spectrum/1/<call-sha256>.h5
 
 Restart the kernel or Python process and run the same call again: ``thunk``
 hashes the bound arguments, verifies the stored file, and returns the saved
@@ -73,11 +73,16 @@ management methods:
    present = simulate.exists(x)             # True (checks for a regular file)
    location = simulate.path(x)              # Path("results/.../2/<digest>.h5")
    result = simulate.refresh(x)             # recompute and atomically replace
-   simulate.clear()                         # remove entries for version "2"
+   info = simulate.cache_info()             # info.entries and info.size_bytes
 
 Because ``workers`` and ``verbose`` are listed in ``ignore``, calling
 ``simulate(x, workers=1, verbose=False)`` hits the entry written with
 ``workers=4, verbose=True``.
+
+To remove one result without running the function, use
+``simulate.invalidate(x)``. It returns ``True`` if it removed a file and
+``False`` if the file was already absent. Use ``simulate.clear()`` to remove
+all entries for version ``"2"``.
 
 Explicit invalidation
 ---------------------

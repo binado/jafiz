@@ -188,6 +188,8 @@ def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> Non
         exists: bool,
         path: str,
         clear: bool,
+        invalidate: bool,
+        cache_info: bool,
     ) -> dict[str, Any]:
         return {
             "self": self,
@@ -198,6 +200,8 @@ def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> Non
             "exists": exists,
             "path": path,
             "clear": clear,
+            "invalidate": invalidate,
+            "cache_info": cache_info,
         }
 
     kw = {
@@ -209,11 +213,31 @@ def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> Non
         "exists": False,
         "path": "p",
         "clear": True,
+        "invalidate": True,
+        "cache_info": False,
     }
     assert tricky(**kw) == kw
     assert tricky.exists(**kw) is True
     assert tricky.path(**kw).is_file()
     assert tricky.refresh(**kw) == kw
+    assert tricky.invalidate(**kw)
+
+
+def test_numpy_scalar_arguments_and_reduction_results(tmp_path: Path) -> None:
+    calls = 0
+
+    @thunk.cache(directory=tmp_path)
+    def average(x: np.ndarray, offset: np.float32) -> np.float32:
+        nonlocal calls
+        calls += 1
+        return x.mean() + offset
+
+    x = np.arange(4, dtype=np.float32)
+    for _ in range(2):
+        result = average(x, np.float32(1))
+        assert type(result) is np.float32
+        assert result == 2.5
+    assert calls == 1
 
 
 def test_none_is_a_valid_cached_result(tmp_path: Path) -> None:
@@ -402,6 +426,50 @@ def test_cache_refuses_symlinked_directories(
     assert g(1) == 3
 
 
+def test_swapping_same_arguments_across_functions_or_versions(tmp_path: Path) -> None:
+    @thunk.cache(directory=tmp_path)
+    def f(x: int) -> int:
+        return x + 1
+
+    @thunk.cache(directory=tmp_path)
+    def g(x: int) -> int:
+        return x * 10
+
+    f_v2 = thunk.cache(f.__wrapped__, directory=tmp_path, version="2")
+    assert f(2) == 3
+    for other in (g, f_v2):
+        other(2)
+        shutil.copyfile(other.path(2), f.path(2))
+        with pytest.raises(thunk.DigestMismatchError, match="argument_digest"):
+            f(2)
+
+
+@pytest.mark.parametrize("dangling", [False, True])
+def test_entry_symlinks_are_never_followed(tmp_path: Path, dangling: bool) -> None:
+    calls = 0
+
+    @thunk.cache(directory=tmp_path)
+    def f(x: int) -> int:
+        nonlocal calls
+        calls += 1
+        return x
+
+    entry = f.path(1)
+    target = tmp_path / "target.h5"
+    f(1)
+    entry.rename(target)
+    if dangling:
+        target.unlink()
+    entry.symlink_to(target)
+
+    for operation in (f, f.refresh, f.exists, f.invalidate):
+        with pytest.raises(thunk.StorageFormatError, match="symbolic link"):
+            operation(1)
+    assert calls == 1
+    assert entry.is_symlink()
+    assert target.exists() is not dangling
+
+
 def test_failures_preserve_existing_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -428,7 +496,7 @@ def test_failures_preserve_existing_entries(
 
     mode = "ok"
 
-    def fail_publish(temp: Path, dest: Path) -> None:
+    def fail_publish(temp: Path, dest: Path, mode: int) -> None:
         raise PermissionError("denied")
 
     monkeypatch.setattr(_atomic, "_publish", fail_publish)
@@ -542,10 +610,10 @@ def test_digest_computed_once_before_execution(
     original = _digest.digest_arguments
     count = 0
 
-    def counted(args: Any) -> str:
+    def counted(args: Any, **kwargs: str) -> str:
         nonlocal count
         count += 1
-        return original(args)
+        return original(args, **kwargs)
 
     monkeypatch.setattr(_digest, "digest_arguments", counted)
     assert mutates(x) == 1

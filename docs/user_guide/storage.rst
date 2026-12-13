@@ -11,7 +11,7 @@ Entries are stored under:
 
 .. code-block:: text
 
-   <directory>/<module>.<qualname>/<version>/<argument-sha256>.h5
+   <directory>/<module>.<qualname>/<version>/<call-sha256>.h5
 
 For example, a function ``mean_spectrum`` defined in a notebook or script
 (``__main__``) with default options writes to:
@@ -65,7 +65,8 @@ hard link named ``result``:
    * - ``attrs["format_version"]``
      - Integer storage format version (currently ``1``).
    * - ``attrs["argument_digest"]``
-     - 64-character lowercase hex SHA-256 of the bound non-ignored arguments.
+     - 64-character lowercase hex SHA-256 of the function namespace, version,
+       and bound non-ignored arguments.
    * - ``attrs["result_digest"]``
      - 64-character lowercase hex SHA-256 of the stored ``/result`` tree.
    * - ``/result``
@@ -84,6 +85,9 @@ Inside ``/result``:
   attribute ``keys`` preserving insertion order, and integer-named children
   ``"0"``, ``"1"``, ... so arbitrary string keys (including ``""``, ``"/"``,
   and ``".."``) never collide with HDF5 path rules.
+- NumPy numeric and boolean scalars use zero-dimensional datasets tagged
+  with ``numpy_scalar_dtype``. The NumPy type code distinguishes them from
+  untagged zero-dimensional arrays and preserves the scalar type on a hit.
 - NumPy numeric and fixed-width byte-string arrays are stored directly as HDF5
   datasets. Fixed-width Unicode arrays (dtype kind ``U``) are stored as
   ``<u4`` code-point datasets tagged with ``numpy_dtype`` so full Unicode
@@ -106,6 +110,11 @@ On a cache miss or :meth:`~thunk.CachedFunction.refresh`:
 4. Any exception during computation, validation, serialization, or publication
    cleans up the temporary file and leaves any previous entry untouched.
 
+Concurrent misses can execute the same computation more than once. Each
+writer publishes a complete file, and the last successful replacement wins.
+An in-progress computation can recreate an entry after ``invalidate()`` or
+``clear()``. The counts from ``cache_info()`` may change during a scan.
+
 Integrity and filesystem safety
 -------------------------------
 
@@ -113,12 +122,12 @@ On every cache hit, ``thunk`` checks:
 
 - neither the function namespace directory nor the version directory is a
   symbolic link;
-- the entry path is a regular file (not a directory or special file);
+- the entry path is a regular file (symbolic links are rejected);
 - ``format_version`` matches the supported version, ``/result`` is the sole
   root member, and all container links are hard links;
 - ``argument_digest`` matches the digest computed for the current call; and
 - the SHA-256 recomputed while reading ``/result`` matches ``result_digest``.
 
-Additionally, :meth:`~thunk.CachedFunction.clear` verifies that the resolved
-version directory stays confined two levels beneath the resolved cache root
-before deleting any entry files.
+Both :meth:`~thunk.CachedFunction.clear` and :meth:`~thunk.CachedFunction.cache_info`
+verify that the resolved version directory stays two levels beneath the
+configured cache root before scanning it. Both skip symbolic links and unrelated files.

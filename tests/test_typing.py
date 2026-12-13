@@ -36,6 +36,10 @@ def test_decorator_forms_and_methods_preserve_types(
     assert_type(bare.refresh(x, window=2), tuple[np.ndarray, float])
     assert_type(bare.exists(x, window=2), bool)
     assert_type(bare.path(x, window=2), Path)
+    assert_type(bare.invalidate(x, window=2), bool)
+    info = assert_type(bare.cache_info(), thunk.CacheInfo)
+    assert_type(info.entries, int)
+    assert_type(info.size_bytes, int)
     assert_type(bare.clear(), None)
 
     assert_type(empty_parens(3), str)
@@ -63,3 +67,5 @@ def test_decorator_forms_and_methods_preserve_types(
         wrapped.exists()  # ty: ignore[missing-argument]
     with pytest.raises(TypeError):
         wrapped.refresh(2, extra=1)  # ty: ignore[unknown-argument]
+    with pytest.raises(TypeError):
+        configured.invalidate(2, bogus=True)  # ty: ignore[unknown-argument]

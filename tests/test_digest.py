@@ -52,6 +52,10 @@ class Color(IntEnum):
     RED = 1
 
 
+class Float64Subclass(np.float64):
+    pass
+
+
 def test_scalar_and_container_type_separation() -> None:
     values: list[Any] = [
         None,
@@ -83,6 +87,16 @@ def test_scalar_and_container_type_separation() -> None:
         [1, 2],
         (1, 2),
         np.array([1, 2]),
+        np.array(1, dtype=np.int32),
+        np.bool_(True),
+        np.int32(1),
+        np.int64(1),
+        np.uint64(1),
+        np.float32(1),
+        np.float64(1),
+        np.longdouble(1),
+        np.complex64(1),
+        np.complex128(1),
         MirrorA(1),
         MirrorB(1),
         {"x": 1},
@@ -94,6 +108,15 @@ def test_scalar_and_container_type_separation() -> None:
 def test_nan_canonicalization_and_signed_zero() -> None:
     assert digest_value(float("nan")) == digest_value(float("-nan"))
     assert digest_value(0.0) != digest_value(-0.0)
+
+
+def test_numpy_scalar_digest_preserves_precision() -> None:
+    one = np.longdouble(1)
+    adjacent = np.nextafter(one, np.longdouble(2))
+    validate_result({"x": [one, adjacent]})
+    assert digest_arguments({"x": one}) == digest_arguments({"x": np.longdouble(1)})
+    assert digest_arguments({"x": one}) != digest_arguments({"x": adjacent})
+    assert digest_value(np.float32(0.0)) != digest_value(np.float32(-0.0))
 
 
 def test_container_boundaries_prevent_collisions() -> None:
@@ -186,11 +209,17 @@ def test_shared_dag_references_allowed_and_cycles_rejected() -> None:
         np.array([1, "a"], dtype=object),
         np.array(["2026-01-01"], dtype="datetime64[D]"),
         np.ma.masked_array([1, 2], mask=[True, False]),
+        np.datetime64("2026-01-01"),
+        np.str_("text"),
+        np.bytes_(b"bytes"),
+        Float64Subclass(1),
     ],
 )
 def test_unsupported_values_rejected_with_path(bad: Any) -> None:
     with pytest.raises(thunk.ValueTypeError, match=r"x"):
         digest_arguments({"x": bad})
+    with pytest.raises(thunk.ValueTypeError, match=r"result"):
+        validate_result(bad)
 
 
 def test_nested_error_path_and_validate_result() -> None:

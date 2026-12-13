@@ -14,6 +14,8 @@ from . import _jax
 from ._errors import ValueTypeError
 
 ARRAY_KINDS = frozenset("biufcUS")
+NUMPY_SCALAR_DTYPES = {code: np.dtype(code) for code in "?bBhHiIlLqQefdgFDG"}
+NUMPY_SCALAR_TYPES = frozenset(dtype.type for dtype in NUMPY_SCALAR_DTYPES.values())
 
 
 def encode_utf8(value: str, path: str) -> bytes:
@@ -83,6 +85,18 @@ class Hasher:
         self._tag(b"A")
         self._feed_array_payload(value)
 
+    def feed_numpy_scalar(self, value: np.generic) -> None:
+        dtype = value.dtype.newbyteorder("<")
+        self._blob(b"n", dtype.char.encode("ascii"))
+        if dtype.char in "gG":
+            # Extended-precision floats may contain uninitialized padding bytes.
+            self._blob(b"t", dtype.str.encode("ascii"))
+            self._blob(b"r", np.format_float_scientific(value.real).encode("ascii"))
+            if dtype.kind == "c":
+                self._blob(b"j", np.format_float_scientific(value.imag).encode("ascii"))
+        else:
+            self._feed_array_payload(np.asarray(value))
+
     def feed_jax_host(self, data: np.ndarray, implementation: str | None) -> None:
         if implementation is None:
             self._tag(b"J")
@@ -147,6 +161,9 @@ class Hasher:
             return
         if tp is np.ndarray:
             self.feed_numpy_array(value, path)
+            return
+        if tp in NUMPY_SCALAR_TYPES:
+            self.feed_numpy_scalar(value)
             return
         if is_jax_array(value):
             data, implementation = _jax.to_host(value, path)
@@ -220,9 +237,13 @@ class Hasher:
         return self._h.hexdigest()
 
 
-def digest_arguments(arguments: Mapping[str, Any]) -> str:
-    """Hash bound call arguments in signature order, reporting errors by argument path."""
+def digest_arguments(
+    arguments: Mapping[str, Any], *, namespace: str = "", version: str = ""
+) -> str:
+    """Hash the function namespace, version, and bound arguments in signature order."""
     hasher = Hasher()
+    hasher.feed_str(namespace, "namespace")
+    hasher.feed_str(version, "version")
     hasher.feed_dict_start(len(arguments))
     for name, value in arguments.items():
         hasher.feed_str(name, name)
@@ -247,7 +268,7 @@ def validate_result(
     if value is None:
         return
     tp = type(value)
-    if tp in (bool, int, float):
+    if tp in (bool, int, float) or tp in NUMPY_SCALAR_TYPES:
         return
     if tp is str:
         encode_utf8(value, path)

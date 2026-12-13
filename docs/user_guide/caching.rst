@@ -86,7 +86,7 @@ parameters can be ignored as whole parameters by passing their names in
 Management methods
 ------------------
 
-Every :class:`thunk.CachedFunction` exposes five operations:
+Every :class:`thunk.CachedFunction` supports the following operations.
 
 .. list-table::
    :header-rows: 1
@@ -106,6 +106,13 @@ Every :class:`thunk.CachedFunction` exposes five operations:
    * - :meth:`~thunk.CachedFunction.path`
      - Compute the entry ``pathlib.Path`` without touching the filesystem or
        running the function.
+   * - :meth:`~thunk.CachedFunction.invalidate`
+     - Remove a single entry using the same argument binding, defaults, and
+       ignored parameters as a call. Even a corrupt file can be removed.
+   * - :meth:`~thunk.CachedFunction.cache_info`
+     - Return a :class:`thunk.CacheInfo` snapshot with the number of regular
+       entry files (``entries``) and their total size (``size_bytes``) for this
+       version. This scans filenames and metadata without loading results.
    * - :meth:`~thunk.CachedFunction.clear`
      - Delete only thunk ``<64-hex>.h5`` entry files for this function's
        current version.
@@ -117,7 +124,8 @@ All call-taking methods on :class:`thunk.CachedFunction` accept ``self``
 positionally only (``def __call__(self, /, *args, **kwargs)``). Cache controls
 therefore never consume keyword arguments meant for the wrapped function, even
 if the wrapped function defines parameters named ``self``, ``directory``,
-``version``, ``ignore``, ``refresh``, ``exists``, ``path``, or ``clear``:
+``version``, ``ignore``, ``refresh``, ``exists``, ``path``, ``invalidate``,
+``cache_info``, or ``clear``.
 
 .. code-block:: python
 
@@ -156,11 +164,13 @@ Static typing and metadata
 ``thunk`` ships a ``py.typed`` marker and types :class:`thunk.CachedFunction`
 as ``CachedFunction[P, R]``. Static type checkers preserve the wrapped
 function's parameter specification and return type across calls and management
-methods:
+methods.
 
-- ``f(*args, **kwargs)`` and ``f.refresh(*args, **kwargs)`` return ``R``;
-- ``f.exists(*args, **kwargs)`` returns ``bool``;
-- ``f.path(*args, **kwargs)`` returns ``pathlib.Path``;
+- ``f(*args, **kwargs)`` and ``f.refresh(*args, **kwargs)`` return ``R``.
+- ``f.exists(*args, **kwargs)`` returns ``bool``.
+- ``f.path(*args, **kwargs)`` returns ``pathlib.Path``.
+- ``f.invalidate(*args, **kwargs)`` returns ``bool`` (whether a file was removed).
+- ``f.cache_info()`` returns :class:`thunk.CacheInfo`.
 - ``f.clear()`` returns ``None``.
 
 ``CachedFunction`` copies ``__wrapped__``, ``__name__``, ``__qualname__``,

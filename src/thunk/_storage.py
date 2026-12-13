@@ -13,7 +13,13 @@ import numpy as np
 
 from . import _jax
 from ._atomic import atomic_write
-from ._digest import Hasher, encode_utf8, is_jax_array
+from ._digest import (
+    NUMPY_SCALAR_DTYPES,
+    NUMPY_SCALAR_TYPES,
+    Hasher,
+    encode_utf8,
+    is_jax_array,
+)
 from ._errors import DigestMismatchError, StorageFormatError, ThunkError, ValueTypeError
 
 FORMAT_VERSION = 1
@@ -187,6 +193,11 @@ def _write_node(
         hasher.feed_numpy_array(value, path)
         _write_array(parent, name, value)
         return
+    if tp in NUMPY_SCALAR_TYPES:
+        hasher.feed_numpy_scalar(value)
+        ds = parent.create_dataset(name, data=value)
+        ds.attrs["numpy_scalar_dtype"] = value.dtype.char
+        return
     if is_jax_array(value):
         data, implementation = _jax.to_host(value, path)
         hasher.feed_jax_host(data, implementation)
@@ -275,6 +286,14 @@ def _read_node(obj: Any, where: str, hasher: Hasher) -> tuple[Any, bool]:
             return _JaxHost(data, kind, impl, where), True
         if "jax_impl" in obj.attrs:
             raise StorageFormatError(f"{where}: missing jax_kind attribute")
+        if "numpy_scalar_dtype" in obj.attrs:
+            code = _attr(obj, "numpy_scalar_dtype", where)
+            dtype = NUMPY_SCALAR_DTYPES.get(code) if isinstance(code, str) else None
+            if dtype is None or obj.shape != () or obj.dtype.newbyteorder("=") != dtype:
+                raise StorageFormatError(f"{where}: malformed NumPy scalar dataset")
+            value = np.asarray(obj[()], dtype=dtype)[()]
+            hasher.feed_numpy_scalar(value)
+            return value, False
         arr = _read_array(obj, where)
         hasher.feed_numpy_array(arr, where)
         return arr, False

@@ -2,7 +2,7 @@
 
 from importlib.metadata import version
 
-from ._cache import CachedFunction, cache
+from ._cache import CachedFunction, CacheInfo, cache
 from ._errors import (
     DigestMismatchError,
     StorageFormatError,
@@ -14,6 +14,7 @@ __version__ = version("thunk")
 
 __all__ = [
     "CachedFunction",
+    "CacheInfo",
     "DigestMismatchError",
     "StorageFormatError",
     "ThunkError",
