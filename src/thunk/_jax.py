@@ -1,6 +1,7 @@
 """Optional JAX integration; importing this module never imports JAX."""
 
 import sys
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -8,11 +9,10 @@ import numpy as np
 from ._errors import StorageFormatError, ValueTypeError
 
 __all__ = [
-    "from_host",
+    "HostArray",
     "is_array",
     "to_host",
     "validate",
-    "validate_host",
     "validate_key_implementation",
 ]
 
@@ -108,52 +108,57 @@ def to_host(value: Any, path: str) -> tuple[np.ndarray, str | None]:
     return np.asarray(jax.device_get(payload)), implementation
 
 
-def validate_key_implementation(implementation: object, path: str) -> tuple[int, ...]:
-    """Return the trailing key-data shape for a stored implementation name."""
+def validate_key_implementation(implementation: object, path: str) -> str:
+    """Check the stored key implementation before reading its payload."""
     if not isinstance(implementation, str) or implementation not in _KEY_SHAPES:
         raise StorageFormatError(
             f"{path}: unsupported PRNG implementation {implementation!r}"
         )
-    return _KEY_SHAPES[implementation]
+    return implementation
 
 
-def validate_host(
-    data: np.ndarray, kind: str, implementation: str | None, path: str
-) -> None:
-    """Validate a stored array or key payload without importing JAX."""
-    if kind == "prng_key":
-        key_shape = validate_key_implementation(implementation, path)
+@dataclass(frozen=True, slots=True)
+class HostArray:
+    """A JAX result held on the host until the full entry passes verification."""
+
+    data: np.ndarray
+    implementation: str | None
+    path: str
+
+    def __post_init__(self) -> None:
+        if self.implementation is None:
+            if self.data.dtype not in _NUMERIC_DTYPES:
+                raise StorageFormatError(
+                    f"{self.path}: unsupported JAX payload dtype {self.data.dtype}"
+                )
+            return
+
+        key_shape = _KEY_SHAPES[self.implementation]
         if (
-            data.dtype != np.dtype("uint32")
-            or data.shape[-len(key_shape) :] != key_shape
+            self.data.dtype != np.dtype("uint32")
+            or self.data.shape[-len(key_shape) :] != key_shape
         ):
             raise StorageFormatError(
-                f"{path}: malformed PRNG key payload; expected uint32 with trailing shape {key_shape}"
+                f"{self.path}: malformed PRNG key payload; expected uint32 with trailing shape {key_shape}"
             )
-        return
-    if kind != "array":
-        raise StorageFormatError(f"{path}: unsupported jax_kind {kind!r}")
-    if data.dtype not in _NUMERIC_DTYPES:
-        raise StorageFormatError(f"{path}: unsupported JAX payload dtype {data.dtype}")
 
+    def restore(self) -> Any:
+        """Transfer the verified payload to JAX without narrowing its dtype."""
+        import jax
 
-def from_host(
-    data: np.ndarray, kind: str, implementation: str | None, path: str
-) -> Any:
-    validate_host(data, kind, implementation, path)
-
-    import jax
-
-    if kind == "prng_key":
-        return jax.random.wrap_key_data(jax.device_put(data), dtype=implementation)
-    if data.dtype in _X64_DTYPES and not jax.config.x64_enabled:
-        raise ValueTypeError(
-            f"{path}: restoring {data.dtype} requires JAX X64; set JAX_ENABLE_X64=1 "
-            "or jax.config.update('jax_enable_x64', True) before loading"
-        )
-    result = jax.device_put(data)
-    if result.dtype != data.dtype or result.shape != data.shape:
-        raise ValueTypeError(
-            f"{path}: JAX changed dtype or shape during restoration; check JAX dtype configuration"
-        )
-    return result
+        data = self.data
+        if self.implementation is not None:
+            return jax.random.wrap_key_data(
+                jax.device_put(data), dtype=self.implementation
+            )
+        if data.dtype in _X64_DTYPES and not jax.config.x64_enabled:
+            raise ValueTypeError(
+                f"{self.path}: restoring {data.dtype} requires JAX X64; set JAX_ENABLE_X64=1 "
+                "or jax.config.update('jax_enable_x64', True) before loading"
+            )
+        result = jax.device_put(data)
+        if result.dtype != data.dtype or result.shape != data.shape:
+            raise ValueTypeError(
+                f"{self.path}: JAX changed dtype or shape during restoration; check JAX dtype configuration"
+            )
+        return result
