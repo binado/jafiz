@@ -1,0 +1,106 @@
+Quickstart
+==========
+
+This page walks through decorating an expensive function, reusing cached
+results across Python sessions, and managing cache entries explicitly.
+
+Caching a function
+------------------
+
+Decorate any deterministic synchronous Python function with
+:func:`thunk.cache`:
+
+.. code-block:: python
+
+   import matplotlib.pyplot as plt
+   import numpy as np
+   import thunk
+
+
+   # Cell 1
+   @thunk.cache
+   def mean_spectrum(signal, *, window=1024):
+       frames = signal.reshape(-1, window)
+       power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+       return np.fft.rfftfreq(window), power.mean(axis=0)
+
+
+   # Cell 2
+   signal = np.random.default_rng(42).normal(size=2**20)
+   frequency, power = mean_spectrum(signal)
+
+   # Cell 3
+   plt.plot(frequency, power, color="steelblue")
+
+On the first call, ``mean_spectrum`` runs and writes the returned arrays to a
+single HDF5 file:
+
+.. code-block:: text
+
+   .thunk/__main__.mean_spectrum/1/<argument-sha256>.h5
+
+Restart the kernel or Python process and run the same call again: ``thunk``
+hashes the bound arguments, verifies the stored file, and returns the saved
+``(frequency, power)`` tuple without re-running the FFT.
+
+Passing ``window=512`` creates a separate entry. Equivalent calls—such as
+``mean_spectrum(signal)`` and ``mean_spectrum(signal, window=1024)``—map to the
+same entry. Removing ``@thunk.cache`` leaves an ordinary Python function.
+
+Configuring and managing entries
+--------------------------------
+
+Configure the cache root, computation version, and non-semantic parameters with
+keyword arguments on :func:`thunk.cache`:
+
+.. code-block:: python
+
+   @thunk.cache(directory="results", version="2", ignore=("workers", "verbose"))
+   def simulate(x, *, seed=42, workers=4, verbose=False):
+       if verbose:
+           print(f"running on {workers} workers")
+       rng = np.random.default_rng(seed)
+       return x + rng.normal(size=x.shape)
+
+The decorated object is a :class:`thunk.CachedFunction` with explicit
+management methods:
+
+.. code-block:: python
+
+   x = np.linspace(0.0, 1.0, 1024)
+
+   result = simulate(x, verbose=True)       # compute on miss, load on hit
+   present = simulate.exists(x)             # True (checks for a regular file)
+   location = simulate.path(x)              # Path("results/.../2/<digest>.h5")
+   result = simulate.refresh(x)             # recompute and atomically replace
+   simulate.clear()                         # remove entries for version "2"
+
+Because ``workers`` and ``verbose`` are listed in ``ignore``, calling
+``simulate(x, workers=1, verbose=False)`` hits the entry written with
+``workers=4, verbose=True``.
+
+Explicit invalidation
+---------------------
+
+``thunk`` does not hash source code or track external dependencies. Whenever
+you change the algorithm inside a cached function, bump ``version``:
+
+.. code-block:: python
+
+   @thunk.cache(directory="results", version="3", ignore=("workers", "verbose"))
+   def simulate(x, *, seed=42, workers=4, verbose=False): ...
+
+Add ``.thunk/`` (or your chosen cache directory) to ``.gitignore`` so local
+caches stay out of version control.
+
+Next steps
+----------
+
+- :doc:`/user_guide/caching` covers all decorator forms, target rules, and
+  static typing.
+- :doc:`/user_guide/values` details every supported input and output type and
+  how hashing works.
+- :doc:`/user_guide/storage` explains the directory layout, HDF5 file format,
+  atomic writes, and integrity checks.
+- :doc:`/user_guide/jax` explains caching ``jax.Array`` values and typed PRNG
+  keys.

@@ -126,7 +126,32 @@ def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
 
 
 class CachedFunction[**P, R]:
-    """A synchronous Python function wrapped with persistent disk memoization."""
+    """A synchronous Python function wrapped with persistent disk memoization.
+
+    Instances are created by :func:`thunk.cache` and preserve ``__wrapped__``
+    along with standard function metadata (``__name__``, ``__qualname__``,
+    ``__module__``, and ``__doc__``). Calling the wrapper loads and verifies an
+    existing HDF5 cache entry or computes and atomically publishes one on a
+    miss.
+
+    Cache controls never consume keyword arguments belonging to the wrapped
+    function, even if the wrapped function defines parameters named ``self``,
+    ``directory``, ``version``, ``ignore``, ``refresh``, ``exists``, ``path``,
+    or ``clear``.
+
+    Attributes
+    ----------
+    __wrapped__ : Callable[P, R]
+        The original unwrapped function.
+    __name__ : str
+        Name copied from the wrapped function.
+    __qualname__ : str
+        Qualified name copied from the wrapped function.
+    __module__ : str
+        Module name copied from the wrapped function.
+    __doc__ : str or None
+        Docstring copied from the wrapped function.
+    """
 
     __wrapped__: Callable[P, R]
     __name__: str
@@ -204,7 +229,40 @@ class CachedFunction[**P, R]:
         return result
 
     def __call__(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
-        """Load and verify a cached result, or compute and atomically publish on a miss."""
+        """Load and verify a cached result, or compute and atomically publish on a miss.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments forwarded to the wrapped function.
+        **kwargs
+            Keyword arguments forwarded to the wrapped function.
+
+        Returns
+        -------
+        R
+            The restored cached result on a hit, or the newly computed result on
+            a miss.
+
+        Raises
+        ------
+        TypeError
+            If ``*args`` and ``**kwargs`` do not match the wrapped function's
+            signature.
+        ValueTypeError
+            If a hashed argument, the computed result, or a restored JAX array
+            (for example 64-bit dtypes without X64 enabled) is unsupported.
+        StorageFormatError
+            If an existing cache entry is unreadable, malformed, uses an
+            unsupported format version, or traverses a symlinked cache
+            directory.
+        DigestMismatchError
+            If an existing entry's stored ``argument_digest`` or
+            ``result_digest`` disagrees with the requested call or payload.
+        OSError
+            If reading or writing the cache entry fails with an OS-level error
+            (such as permission denied or a directory at the entry path).
+        """
         key = self._argument_digest(args, kwargs)
         self._check_directory_links()
         entry_path = self._version_dir / f"{key}.h5"
@@ -226,14 +284,67 @@ class CachedFunction[**P, R]:
         return self._compute_and_store(entry_path, key, args, kwargs)
 
     def refresh(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
-        """Always compute and atomically replace only this entry on success."""
+        """Always compute and atomically replace only this entry on success.
+
+        Sibling entries are unaffected. If the wrapped function raises or
+        returns an unsupported value, any existing entry on disk is preserved
+        unchanged.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments forwarded to the wrapped function.
+        **kwargs
+            Keyword arguments forwarded to the wrapped function.
+
+        Returns
+        -------
+        R
+            The newly computed result.
+
+        Raises
+        ------
+        TypeError
+            If ``*args`` and ``**kwargs`` do not match the wrapped function's
+            signature.
+        ValueTypeError
+            If a hashed argument or the computed result cannot be serialized.
+        StorageFormatError
+            If the namespace or version directory is a symbolic link.
+        """
         key = self._argument_digest(args, kwargs)
         self._check_directory_links()
         entry_path = self._version_dir / f"{key}.h5"
         return self._compute_and_store(entry_path, key, args, kwargs)
 
     def exists(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
-        """Check for a regular entry file without reading or validating its contents."""
+        """Check for a regular entry file without reading or validating its contents.
+
+        Does not execute the wrapped function or create cache directories.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments matching the wrapped function's signature.
+        **kwargs
+            Keyword arguments matching the wrapped function's signature.
+
+        Returns
+        -------
+        bool
+            ``True`` if a regular file exists at the entry path, ``False``
+            otherwise.
+
+        Raises
+        ------
+        TypeError
+            If ``*args`` and ``**kwargs`` do not match the wrapped function's
+            signature.
+        ValueTypeError
+            If any non-ignored argument cannot be hashed.
+        StorageFormatError
+            If the namespace or version directory is a symbolic link.
+        """
         entry_path = self.path(*args, **kwargs)
         self._check_directory_links()
         try:
@@ -243,12 +354,47 @@ class CachedFunction[**P, R]:
         return stat.S_ISREG(st.st_mode)
 
     def path(self, /, *args: P.args, **kwargs: P.kwargs) -> Path:
-        """Derive the entry path without filesystem writes or execution."""
+        """Derive the entry path without filesystem access or execution.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments matching the wrapped function's signature.
+        **kwargs
+            Keyword arguments matching the wrapped function's signature.
+
+        Returns
+        -------
+        pathlib.Path
+            Path of the form
+            ``<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5``.
+
+        Raises
+        ------
+        TypeError
+            If ``*args`` and ``**kwargs`` do not match the wrapped function's
+            signature.
+        ValueTypeError
+            If any non-ignored argument cannot be hashed.
+        """
         key = self._argument_digest(args, kwargs)
         return self._version_dir / f"{key}.h5"
 
     def clear(self) -> None:
-        """Remove only thunk entry files for this function's current version."""
+        """Remove only thunk entry files for this function's current version.
+
+        Deletes only regular files matching ``<64-hex>.h5`` inside the
+        function's current version directory. Neighboring functions, other
+        versions, subdirectories, symbolic links, and unrelated files are left
+        untouched. Calling ``clear()`` when the version directory does not exist
+        is a no-op.
+
+        Raises
+        ------
+        StorageFormatError
+            If the namespace or version path is a symbolic link, not a
+            directory, or resolves outside the configured cache root.
+        """
         self._check_directory_links()
         ver_dir = self._version_dir
         if not ver_dir.exists():
@@ -304,7 +450,58 @@ def cache(
     version: str = "1",
     ignore: Iterable[str] = (),
 ) -> CachedFunction[Any, Any] | _CacheDecorator:
-    """Persistently memoize a deterministic synchronous Python function on disk."""
+    """Persistently memoize a deterministic synchronous Python function on disk.
+
+    Supports bare decoration (``@thunk.cache``), configured decoration
+    (``@thunk.cache(...)``), and wrapping an existing callable
+    (``thunk.cache(f, ...)``). Entries are stored as single HDF5 files under
+    ``<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5``.
+
+    Parameters
+    ----------
+    function : callable, optional
+        Synchronous Python function to wrap. When omitted, returns a reusable
+        decorator configured with ``directory``, ``version``, and ``ignore``.
+    directory : str or os.PathLike[str], default ".thunk"
+        Root cache directory shared across cached functions.
+    version : str, default "1"
+        Explicit computation revision, restricted to a single safe path
+        component matching ``[A-Za-z0-9_][A-Za-z0-9._-]*``. Bump this whenever
+        the function's implementation or external inputs change.
+    ignore : iterable of str, default ()
+        Parameter names excluded from the cache key. Ignored arguments are
+        still validated against the function signature and forwarded to the
+        wrapped function on cache misses.
+
+    Returns
+    -------
+    CachedFunction or callable
+        A :class:`CachedFunction` when ``function`` is provided, or a decorator
+        returning a :class:`CachedFunction` when ``function`` is ``None``.
+
+    Raises
+    ------
+    TypeError
+        If ``directory`` is not path-like, ``version`` is not a ``str``,
+        ``ignore`` is a ``str``/``bytes`` or contains non-string names, or
+        ``function`` is not a supported synchronous Python function (lambdas,
+        generators, async functions, classes, callable instances, bound methods,
+        built-ins, ``functools.partial``, and already-wrapped
+        :class:`CachedFunction` instances are rejected).
+    ValueError
+        If ``directory`` is empty or contains NUL bytes, ``version`` is not a
+        safe single path component, any name in ``ignore`` is missing from the
+        function's signature, or ``function`` lacks a safe, stable
+        ``__module__`` and ``__qualname__``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import thunk
+    >>> @thunk.cache(directory="results", version="1", ignore=("verbose",))
+    ... def scale(x: np.ndarray, factor: float = 2.0, *, verbose: bool = False):
+    ...     return x * factor
+    """
     root = _validate_directory(directory)
     ver = _validate_version(version)
     ignored = _normalize_ignore(ignore)
