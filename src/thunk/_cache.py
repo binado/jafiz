@@ -6,7 +6,8 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, overload
 
@@ -125,6 +126,22 @@ def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
     return signature, namespace
 
 
+@dataclass(frozen=True, slots=True)
+class CacheInfo:
+    """On-disk entry count and total file size for one cache version.
+
+    Attributes
+    ----------
+    entries : int
+        Number of regular entry files.
+    size_bytes : int
+        Sum of the entry file sizes in bytes.
+    """
+
+    entries: int
+    size_bytes: int
+
+
 class CachedFunction[**P, R]:
     """A synchronous Python function wrapped with persistent disk memoization.
 
@@ -137,7 +154,7 @@ class CachedFunction[**P, R]:
     Cache controls never consume keyword arguments belonging to the wrapped
     function, even if the wrapped function defines parameters named ``self``,
     ``directory``, ``version``, ``ignore``, ``refresh``, ``exists``, ``path``,
-    or ``clear``.
+    ``invalidate``, ``cache_info``, or ``clear``.
 
     Attributes
     ----------
@@ -212,12 +229,29 @@ class CachedFunction[**P, R]:
             }
         else:
             arguments = bound.arguments
-        return _digest.digest_arguments(arguments)
+        return _digest.digest_arguments(
+            arguments, namespace=self._namespace, version=self._version
+        )
+
+    @staticmethod
+    def _entry_stat(entry_path: Path) -> os.stat_result | None:
+        try:
+            st = entry_path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(st.st_mode):
+            raise StorageFormatError(
+                f"{entry_path}: refusing to use cache entry symbolic link"
+            )
+        if stat.S_ISDIR(st.st_mode):
+            raise IsADirectoryError(entry_path)
+        if not stat.S_ISREG(st.st_mode):
+            raise StorageFormatError(f"{entry_path}: cache entry is not a regular file")
+        return st
 
     def _compute_and_store(
         self,
         entry_path: Path,
-        argument_digest: str,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> R:
@@ -225,7 +259,7 @@ class CachedFunction[**P, R]:
         _digest.validate_result(result)
         self._check_directory_links()
         self._version_dir.mkdir(parents=True, exist_ok=True)
-        _storage.write_entry(entry_path, result, argument_digest)
+        _storage.write_entry(entry_path, result, entry_path.stem)
         return result
 
     def __call__(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
@@ -254,8 +288,8 @@ class CachedFunction[**P, R]:
             (for example 64-bit dtypes without X64 enabled) is unsupported.
         StorageFormatError
             If an existing cache entry is unreadable, malformed, uses an
-            unsupported format version, or traverses a symlinked cache
-            directory.
+            unsupported format version, or is reached through a symbolic link
+            at the namespace, version, or entry path.
         DigestMismatchError
             If an existing entry's stored ``argument_digest`` or
             ``result_digest`` disagrees with the requested call or payload.
@@ -263,25 +297,14 @@ class CachedFunction[**P, R]:
             If reading or writing the cache entry fails with an OS-level error
             (such as permission denied or a directory at the entry path).
         """
-        key = self._argument_digest(args, kwargs)
+        entry_path = self.path(*args, **kwargs)
         self._check_directory_links()
-        entry_path = self._version_dir / f"{key}.h5"
-        try:
-            st = entry_path.stat()
-        except FileNotFoundError:
-            pass
-        else:
-            if stat.S_ISDIR(st.st_mode):
-                raise IsADirectoryError(entry_path)
-            if not stat.S_ISREG(st.st_mode):
-                raise StorageFormatError(
-                    f"{entry_path}: cache entry is not a regular file"
-                )
+        if self._entry_stat(entry_path) is not None:
             try:
-                return _storage.read_entry(entry_path, key)
+                return _storage.read_entry(entry_path, entry_path.stem)
             except FileNotFoundError:
                 pass
-        return self._compute_and_store(entry_path, key, args, kwargs)
+        return self._compute_and_store(entry_path, args, kwargs)
 
     def refresh(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
         """Always compute and atomically replace only this entry on success.
@@ -310,12 +333,13 @@ class CachedFunction[**P, R]:
         ValueTypeError
             If a hashed argument or the computed result cannot be serialized.
         StorageFormatError
-            If the namespace or version directory is a symbolic link.
+            If the namespace, version, or entry is a symbolic link or the entry
+            is a special file.
         """
-        key = self._argument_digest(args, kwargs)
+        entry_path = self.path(*args, **kwargs)
         self._check_directory_links()
-        entry_path = self._version_dir / f"{key}.h5"
-        return self._compute_and_store(entry_path, key, args, kwargs)
+        self._entry_stat(entry_path)
+        return self._compute_and_store(entry_path, args, kwargs)
 
     def exists(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
         """Check for a regular entry file without reading or validating its contents.
@@ -343,15 +367,15 @@ class CachedFunction[**P, R]:
         ValueTypeError
             If any non-ignored argument cannot be hashed.
         StorageFormatError
-            If the namespace or version directory is a symbolic link.
+            If the namespace, version, or entry is a symbolic link or the entry
+            is a special file.
         """
         entry_path = self.path(*args, **kwargs)
         self._check_directory_links()
         try:
-            st = entry_path.stat()
-        except (FileNotFoundError, NotADirectoryError):
+            return self._entry_stat(entry_path) is not None
+        except (IsADirectoryError, NotADirectoryError):
             return False
-        return stat.S_ISREG(st.st_mode)
 
     def path(self, /, *args: P.args, **kwargs: P.kwargs) -> Path:
         """Derive the entry path without filesystem access or execution.
@@ -367,7 +391,7 @@ class CachedFunction[**P, R]:
         -------
         pathlib.Path
             Path of the form
-            ``<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5``.
+            ``<directory>/<module>.<qualname>/<version>/<call-sha256>.h5``.
 
         Raises
         ------
@@ -379,6 +403,64 @@ class CachedFunction[**P, R]:
         """
         key = self._argument_digest(args, kwargs)
         return self._version_dir / f"{key}.h5"
+
+    def invalidate(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
+        """Remove the entry for the supplied call without opening it.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments matching the wrapped function's signature.
+        **kwargs
+            Keyword arguments matching the wrapped function's signature.
+
+        Returns
+        -------
+        bool
+            ``True`` if the entry was removed, or ``False`` if it was absent.
+
+        Raises
+        ------
+        TypeError
+            If ``*args`` and ``**kwargs`` do not match the wrapped function's
+            signature.
+        ValueTypeError
+            If any non-ignored argument cannot be hashed.
+        StorageFormatError
+            If the cache path traverses a symbolic link or the entry is a
+            special file.
+        IsADirectoryError
+            If the entry path is a directory.
+        """
+        entry_path = self.path(*args, **kwargs)
+        self._check_directory_links()
+        if self._entry_stat(entry_path) is None:
+            return False
+        try:
+            entry_path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
+    def cache_info(self) -> CacheInfo:
+        """Count entry files and sum their sizes for the current version.
+
+        Counts only regular files matching ``<64-hex>.h5``. File contents are
+        not read or validated. An absent version directory has zero entries
+        and zero bytes.
+
+        Raises
+        ------
+        StorageFormatError
+            If the namespace or version path is a symbolic link, not a
+            directory, or resolves outside the configured cache root.
+        """
+        entries = 0
+        size_bytes = 0
+        for _, size in self._iter_entries():
+            entries += 1
+            size_bytes += size
+        return CacheInfo(entries, size_bytes)
 
     def clear(self) -> None:
         """Remove only thunk entry files for this function's current version.
@@ -395,6 +477,10 @@ class CachedFunction[**P, R]:
             If the namespace or version path is a symbolic link, not a
             directory, or resolves outside the configured cache root.
         """
+        for entry, _ in self._iter_entries():
+            entry.unlink(missing_ok=True)
+
+    def _iter_entries(self) -> Iterator[tuple[Path, int]]:
         self._check_directory_links()
         ver_dir = self._version_dir
         if not ver_dir.exists():
@@ -410,10 +496,14 @@ class CachedFunction[**P, R]:
                 f"{ver_dir}: cache directory escapes root {self._directory}"
             )
         for entry in ver_dir.iterdir():
-            if entry.is_symlink():
+            if not _ENTRY_FILENAME.fullmatch(entry.name):
                 continue
-            if entry.is_file() and _ENTRY_FILENAME.fullmatch(entry.name):
-                entry.unlink(missing_ok=True)
+            try:
+                st = entry.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                yield entry, st.st_size
 
 
 class _CacheDecorator(Protocol):
@@ -455,7 +545,7 @@ def cache(
     Supports bare decoration (``@thunk.cache``), configured decoration
     (``@thunk.cache(...)``), and wrapping an existing callable
     (``thunk.cache(f, ...)``). Entries are stored as single HDF5 files under
-    ``<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5``.
+    ``<directory>/<module>.<qualname>/<version>/<call-sha256>.h5``.
 
     Parameters
     ----------

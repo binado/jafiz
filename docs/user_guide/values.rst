@@ -11,8 +11,8 @@ Argument binding and equivalence
 On every call, ``thunk`` binds ``(*args, **kwargs)`` once with
 ``inspect.signature(f).bind(*args, **kwargs)`` and applies defaults with
 ``bound.apply_defaults()``. Any parameter listed in ``ignore`` is removed from
-the bound mapping, and the remaining arguments are hashed directly in signature
-order with length-framed SHA-256.
+the bound mapping. The length-framed SHA-256 digest covers the function
+namespace, version, and remaining arguments in signature order.
 
 As a result, equivalent calls share a single cache entry:
 
@@ -57,6 +57,9 @@ Supported runtime values
    * - Dataclass instances
      - Yes (module, qualname, and fields)
      - Unsupported (:exc:`~thunk.ValueTypeError`)
+   * - NumPy numeric and boolean scalars (``biufc``)
+     - Yes (distinct from Python scalars and zero-dimensional arrays)
+     - Yes (scalar dtype preserved)
    * - NumPy ``ndarray`` (``biufcUS`` dtypes)
      - Yes (layout and endianness normalized)
      - Yes
@@ -78,7 +81,7 @@ never alias each other:
   ``enum.IntEnum`` or ``numpy.ma.MaskedArray``—are rejected with
   :exc:`~thunk.ValueTypeError`.
 - **Floating-point edge cases.** ``0.0`` and ``-0.0`` have distinct hashes and
-  preserve their sign on round-trip. All ``NaN`` bit patterns (including
+  preserve their sign on round-trip. All Python ``float`` NaN bit patterns (including
   ``float("-nan")``) canonicalize to a single hash value and restore as
   ``float`` ``NaN``. ``math.inf`` and ``-math.inf`` round-trip cleanly.
 - **Strings.** Python ``str`` values and dictionary keys must be valid UTF-8;
@@ -86,8 +89,30 @@ never alias each other:
   Arbitrary valid UTF-8 strings—including ``""``, ``"a/b"``, ``"."``, ``".."``,
   newlines, and NUL bytes—are supported as dictionary keys.
 
-NumPy arrays
-------------
+NumPy scalars and arrays
+------------------------
+
+NumPy reductions such as ``x.mean()`` can return a scalar directly. For
+example, this function returns an ``np.float32`` both on a miss and on a hit.
+
+.. code-block:: python
+
+   import numpy as np
+   import thunk
+
+
+   @thunk.cache
+   def average(x):
+       return x.mean()
+
+
+   x = np.arange(10, dtype=np.float32)
+   average(x)
+   assert type(average(x)) is np.float32
+
+Boolean, signed and unsigned integer, floating-point, and complex NumPy
+scalars are supported as inputs and outputs. The keys for ``1.0``,
+``np.float64(1)``, ``np.float32(1)``, and ``np.array(1.0)`` are all distinct.
 
 ``thunk`` supports exact ``numpy.ndarray`` values with dtype kinds in
 ``biufcUS``:

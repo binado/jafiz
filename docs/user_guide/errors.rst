@@ -77,6 +77,7 @@ Failure-safety guarantees
   if the wrapped function raises, returns an unsupported output, or fails
   during writing/publication, any previously published entry on disk stays
   byte-for-byte intact and no temporary files are left behind.
-- **Explicit recovery.** To recover from a corrupted or tampered entry, either
-  recompute that single entry with ``f.refresh(*args, **kwargs)`` or wipe all
-  entries for the current version with ``f.clear()``.
+- **Explicit recovery.** To recover from a corrupted or tampered entry, remove
+  the file with ``f.invalidate(*args, **kwargs)`` or recompute it immediately
+  with ``f.refresh(*args, **kwargs)``. Use ``f.clear()`` to remove all entries
+  for the current version.

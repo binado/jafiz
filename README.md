@@ -67,6 +67,8 @@ result = simulate(x)
 result = simulate.refresh(x)
 present = simulate.exists(x)
 location = simulate.path(x)
+info = simulate.cache_info()
+removed = simulate.invalidate(x)
 simulate.clear()
 ```
 
@@ -86,20 +88,23 @@ simulate.clear()
 | `f.refresh(*args, **kwargs) -> R` | Always compute and atomically replace only this entry on success. |
 | `f.exists(*args, **kwargs) -> bool` | Check for a regular file at the entry path without reading or validating contents. |
 | `f.path(*args, **kwargs) -> Path` | Derive the entry path without filesystem access or execution. |
+| `f.invalidate(*args, **kwargs) -> bool` | Delete one entry without reading it. Return `True` if removed and `False` if absent. |
+| `f.cache_info() -> CacheInfo` | Count regular entry files and sum their sizes (`entries`, `size_bytes`) for this function's current version without reading their contents. |
 | `f.clear() -> None` | Remove only thunk entry files for this function's current version. |
 
 Cache controls never consume keyword arguments from the wrapped call, even if
 the wrapped function defines parameters named `self`, `directory`, `version`,
-`ignore`, `refresh`, `exists`, `path`, or `clear`. Targets must be synchronous
-Python functions with inspectable signatures and stable names (not lambdas,
-generators, async functions, classes, bound methods, or `functools.partial`).
+`ignore`, `refresh`, `exists`, `path`, `invalidate`, `cache_info`, or `clear`. Targets
+must be synchronous Python functions with inspectable signatures and stable
+names (not lambdas, generators, async functions, classes, bound methods, or
+`functools.partial`).
 
 ## Cache layout and invalidation
 
 Entries are stored under:
 
 ```text
-<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5
+<directory>/<module>.<qualname>/<version>/<call-sha256>.h5
 .thunk/__main__.mean_spectrum/1/<digest>.h5
 ```
 
@@ -115,14 +120,17 @@ Entries are stored under:
   `clear()` removes only thunk `<64-hex>.h5` regular files inside the function's
   current version directory and preserves neighboring functions, other versions,
   and unrelated files.
+- **Concurrency.** Concurrent misses can run the same function more than once.
+  The last successful atomic replacement wins.
 - **Git.** Add `.thunk/` to `.gitignore` so local caches stay out of version
   control.
 
 ## Supported values, hashing, and storage costs
 
 Arguments are bound once via `inspect.signature(f)` (without evaluating
-annotations or inspecting the body) and hashed directly in signature order with
-length-framed SHA-256. Equivalent calls—such as `f(1)`, `f(x=1)`, and `f(1, 2)`
+annotations or inspecting the body). The SHA-256 digest covers the function
+namespace, version, and non-ignored arguments in signature order using length
+framing. Equivalent calls—such as `f(1)`, `f(x=1)`, and `f(1, 2)`
 for `def f(x, y=2)`—share an entry. Variadic `*args` and `**kwargs` are
 supported.
 
@@ -132,6 +140,7 @@ supported.
 | `list`, `tuple` | Yes (type and order preserved) | Yes |
 | `dict[str, ...]` | Yes (insertion order preserved) | Yes (indexed children for arbitrary string keys) |
 | Dataclass instances | Yes (module, qualname, and fields) | Deferred (`ValueTypeError`) |
+| NumPy numeric and boolean scalars (`biufc`) | Yes (distinct from Python scalars and 0-D arrays) | Yes (dtype preserved) |
 | NumPy arrays (`biufcUS` dtypes) | Yes (layout and endianness normalized) | Yes |
 | JAX arrays and typed PRNG keys | Yes (optional `thunk[jax]`) | Yes |
 
@@ -147,8 +156,9 @@ supported.
   failed runs or serialization errors leave existing entries untouched. Corrupt
   files, unknown format versions (`StorageFormatError`), swapped or tampered
   entries (`DigestMismatchError`), and permission errors propagate without
-  silent recomputation. `thunk` never uses `pickle`, imports classes from disk,
-  or consults annotations.
+  silent recomputation. Calls, `refresh()`, `exists()`, and `invalidate()` reject
+  symbolic links at the namespace, version, or entry path. `thunk` never uses
+  `pickle`, imports classes from disk, or consults annotations.
 
 ## JAX arrays and random keys
 

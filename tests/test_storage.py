@@ -18,6 +18,9 @@ def same(a: Any, b: Any) -> None:
     if isinstance(a, np.ndarray):
         assert a.dtype == b.dtype and a.shape == b.shape
         np.testing.assert_array_equal(a, b)
+    elif isinstance(a, np.generic):
+        assert a.dtype == b.dtype
+        np.testing.assert_equal(a, b)
     elif isinstance(a, float) and math.isnan(a):
         assert math.isnan(b)
     elif isinstance(a, (list, tuple)):
@@ -61,6 +64,7 @@ def roundtrip(tmp_path: Path, value: Any) -> Any:
         {"": 1, "a/b": 2, ".": 3, "..": 4, "%": 5, "k": 6, "z\n": 7, "null\x00key": 8},
         {"z": 1, "a": 2, "m": 3, "b": 4},
         {"nested": {"empty": [], "arr": np.arange(4.0)}},
+        {"nested": [np.float32(1.5), np.array(1.5, dtype=np.float32), 1.5]},
     ],
 )
 def test_roundtrip_nested_values(tmp_path: Path, value: Any) -> None:
@@ -78,6 +82,27 @@ def test_float_scalars(tmp_path: Path, x: float) -> None:
 def test_signed_nan_roundtrip(tmp_path: Path) -> None:
     out = roundtrip(tmp_path, float("-nan"))
     assert type(out) is float and math.isnan(out)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.bool_(True),
+        np.int16(-42),
+        np.int64(-42),
+        np.longlong(-42),
+        np.uint64(2**64 - 1),
+        np.ulonglong(2**64 - 1),
+        np.float16(1.5),
+        np.float32(-0.0),
+        np.float64(np.nan),
+        np.nextafter(np.longdouble(1), np.longdouble(2)),
+        np.complex64(-1 + 2j),
+        np.clongdouble(-1 + 2j),
+    ],
+)
+def test_numpy_scalars_roundtrip(tmp_path: Path, value: np.generic) -> None:
+    same(roundtrip(tmp_path, value), value)
 
 
 @pytest.mark.parametrize(
@@ -170,6 +195,14 @@ def _tamper(path: Path, fn: Any) -> None:
         ({"a": 1}, lambda f: f["result"].attrs.__setitem__("keys", '["\\ud800"]')),
         ("ok", lambda f: f["result"].attrs.__setitem__("value", '"\\ud800"')),
         (
+            np.int32(1),
+            lambda f: f["result"].attrs.__setitem__("numpy_scalar_dtype", "d"),
+        ),
+        (
+            np.arange(3, dtype=np.int32),
+            lambda f: f["result"].attrs.__setitem__("numpy_scalar_dtype", "i"),
+        ),
+        (
             np.array(["a"], dtype="<U2"),
             lambda f: f["result"].attrs.__setitem__("numpy_dtype", "<i4"),
         ),
@@ -227,6 +260,20 @@ def test_swapped_and_corrupted_entries_raise_digest_mismatch(tmp_path: Path) -> 
         read_entry(path, key_a)
 
 
+def test_numpy_scalar_marker_is_verified(tmp_path: Path) -> None:
+    path = tmp_path / "entry.h5"
+    key = digest_arguments({"x": 1})
+    write_entry(path, np.float32(1.5), key)
+    with h5py.File(path, "r+") as f:
+        scalar = f["result"]
+        assert isinstance(scalar, h5py.Dataset)
+        assert scalar.shape == ()
+        assert scalar.attrs["numpy_scalar_dtype"] == "f"
+        del scalar.attrs["numpy_scalar_dtype"]
+    with pytest.raises(thunk.DigestMismatchError, match="result_digest"):
+        read_entry(path, key)
+
+
 def test_not_hdf5_and_atomic_write_behavior(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -241,7 +288,7 @@ def test_not_hdf5_and_atomic_write_behavior(
     assert dest.stat().st_mode & 0o044
     before = dest.read_bytes()
 
-    def fail_publish(temp: Path, target: Path) -> None:
+    def fail_publish(temp: Path, target: Path, mode: int) -> None:
         raise PermissionError("denied")
 
     monkeypatch.setattr(_atomic, "_publish", fail_publish)

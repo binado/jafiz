@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Support NumPy numeric and boolean scalar arguments and results while
+  preserving dtype and distinguishing them from Python scalars and 0-D arrays.
+- Add `f.invalidate(*args, **kwargs)` to remove one entry and `f.cache_info()`
+  to return the entry count and total bytes for the current function version.
 - Sphinx documentation published to Read the Docs (`.readthedocs.yaml`,
   `docs/`), with a `docs` dependency group, `just docs build|open`, and a CI
   job that builds the docs with warnings as errors. Docstrings on `cache`,
@@ -23,7 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `thunk.cache(f, ...)` with typed `refresh`, `exists`, `path`, and `clear`
     management methods.
   - Organize cache entries under
-    `<directory>/<module>.<qualname>/<version>/<argument-sha256>.h5` (default
+    `<directory>/<module>.<qualname>/<version>/<call-sha256>.h5` (default
     directory `.thunk`, version `"1"`).
   - Hash runtime arguments directly in signature order (including variadic
     `*args`/`**kwargs` and dataclass instances) with a shared length-framed
@@ -32,6 +36,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     entry file using indexed children for arbitrary dictionary keys.
   - Dropped the `pydantic` runtime dependency; retained `numpy` and `h5py`
     with optional `thunk[jax]`.
+
+### Fixed
+
+- Include the function namespace and version in the digest so files copied
+  between functions or versions fail verification even for identical arguments.
+  Earlier development builds will have a cold cache after this change.
+- Reject symlinks at individual entry paths and avoid changing the process
+  umask when creating cache files.
 
 ### Removed
 
