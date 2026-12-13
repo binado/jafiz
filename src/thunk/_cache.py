@@ -5,6 +5,7 @@ import inspect
 import os
 import re
 import stat
+import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol, overload
@@ -112,7 +113,12 @@ def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
         if inspect.isasyncgenfunction(target):
             raise TypeError("thunk.cache does not support async generator functions")
     try:
-        signature = inspect.signature(function)
+        if sys.version_info >= (3, 14):
+            from annotationlib import Format
+
+            signature = inspect.signature(function, annotation_format=Format.STRING)
+        else:
+            signature = inspect.signature(function)
     except (ValueError, TypeError) as exc:
         raise TypeError(f"cannot inspect signature: {exc}") from exc
     namespace = _build_namespace(function)
@@ -164,6 +170,12 @@ class CachedFunction[**P, R]:
     def _version_dir(self) -> Path:
         return self._namespace_dir / self._version
 
+    def _check_directory_links(self) -> None:
+        if self._namespace_dir.is_symlink() or self._version_dir.is_symlink():
+            raise StorageFormatError(
+                f"{self._version_dir}: refusing to use cache through symbolic link"
+            )
+
     def _argument_digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
         bound = self._signature.bind(*args, **kwargs)
         bound.apply_defaults()
@@ -186,6 +198,7 @@ class CachedFunction[**P, R]:
     ) -> R:
         result = self._function(*args, **kwargs)
         _digest.validate_result(result)
+        self._check_directory_links()
         self._version_dir.mkdir(parents=True, exist_ok=True)
         _storage.write_entry(entry_path, result, argument_digest)
         return result
@@ -193,6 +206,7 @@ class CachedFunction[**P, R]:
     def __call__(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
         """Load and verify a cached result, or compute and atomically publish on a miss."""
         key = self._argument_digest(args, kwargs)
+        self._check_directory_links()
         entry_path = self._version_dir / f"{key}.h5"
         try:
             st = entry_path.stat()
@@ -214,12 +228,14 @@ class CachedFunction[**P, R]:
     def refresh(self, /, *args: P.args, **kwargs: P.kwargs) -> R:
         """Always compute and atomically replace only this entry on success."""
         key = self._argument_digest(args, kwargs)
+        self._check_directory_links()
         entry_path = self._version_dir / f"{key}.h5"
         return self._compute_and_store(entry_path, key, args, kwargs)
 
     def exists(self, /, *args: P.args, **kwargs: P.kwargs) -> bool:
         """Check for a regular entry file without reading or validating its contents."""
         entry_path = self.path(*args, **kwargs)
+        self._check_directory_links()
         try:
             st = entry_path.stat()
         except (FileNotFoundError, NotADirectoryError):
@@ -233,14 +249,10 @@ class CachedFunction[**P, R]:
 
     def clear(self) -> None:
         """Remove only thunk entry files for this function's current version."""
-        ns_dir = self._namespace_dir
+        self._check_directory_links()
         ver_dir = self._version_dir
-        if not ver_dir.exists() and not ver_dir.is_symlink():
+        if not ver_dir.exists():
             return
-        if ns_dir.is_symlink() or ver_dir.is_symlink():
-            raise StorageFormatError(
-                f"{ver_dir}: refusing to clear through symbolic link"
-            )
         if not ver_dir.is_dir():
             raise StorageFormatError(
                 f"{ver_dir}: cache version path is not a directory"

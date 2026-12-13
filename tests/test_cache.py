@@ -4,6 +4,7 @@ import functools
 import inspect
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -374,6 +375,33 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
     assert victim.is_file()
 
 
+@pytest.mark.parametrize("link_namespace", [False, True])
+def test_cache_refuses_symlinked_directories(
+    tmp_path: Path, link_namespace: bool
+) -> None:
+    @thunk.cache(directory=tmp_path)
+    def f(x: int) -> int:
+        return x + 1
+
+    @thunk.cache(directory=tmp_path)
+    def g(x: int) -> int:
+        return x + 2
+
+    assert g(1) == 3
+    f_dir = f.path(1).parent
+    g_dir = g.path(1).parent
+    if link_namespace:
+        f_dir.parent.symlink_to(g_dir.parent, target_is_directory=True)
+    else:
+        f_dir.parent.mkdir()
+        f_dir.symlink_to(g_dir, target_is_directory=True)
+
+    for operation in (f, f.refresh, f.exists):
+        with pytest.raises(thunk.StorageFormatError, match="symbolic link"):
+            operation(1)
+    assert g(1) == 3
+
+
 def test_failures_preserve_existing_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -527,14 +555,28 @@ def test_digest_computed_once_before_execution(
         assert h.attrs["argument_digest"] == expected_path.stem
 
 
-def test_unresolved_annotations_are_never_evaluated(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "future_import",
+    [
+        "from __future__ import annotations\n",
+        pytest.param(
+            "",
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 14),
+                reason="annotations are evaluated at function definition before Python 3.14",
+            ),
+        ),
+    ],
+)
+def test_unresolved_annotations_are_never_evaluated(
+    tmp_path: Path, future_import: str
+) -> None:
     ns: dict[str, Any] = {"__name__": __name__}
-    exec(
-        "from __future__ import annotations\n"
-        "def f(x: NonExistent, y: AlsoMissing = 2) -> Missing:\n"
-        "    return x + y\n",
-        ns,
+    source = (
+        f"{future_import}def f(x: NonExistent, y: AlsoMissing = 2) -> Missing:\n"
+        "    return x + y\n"
     )
+    exec(compile(source, "<test annotations>", "exec", dont_inherit=True), ns)
     cached = thunk.cache(ns["f"], directory=tmp_path)
     assert cached(3) == 5
     assert cached(3) == 5

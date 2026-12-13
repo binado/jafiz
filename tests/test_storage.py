@@ -92,6 +92,7 @@ def test_signed_nan_roundtrip(tmp_path: Path) -> None:
         np.array([["é", "日本"], ["x", "yz"]]),
         np.array("scalar-str"),
         np.array(b"scalar-bytes"),
+        np.array(b"x", dtype="S8"),
         np.array(5.0),
         np.array([b"ab", b"c"]),
         np.zeros((0, 3)),

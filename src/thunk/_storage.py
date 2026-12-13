@@ -110,7 +110,7 @@ def _read_array(ds: h5py.Dataset, where: str) -> np.ndarray:
         )
     if ds.shape is None:
         raise StorageFormatError(f"{where}: null array dataset")
-    data = np.asarray(ds[()])
+    data = np.asarray(ds[()], dtype=ds.dtype)
     if "numpy_dtype" in ds.attrs:
         raw_dtype = _attr(ds, "numpy_dtype", where)
         if not isinstance(raw_dtype, str):
