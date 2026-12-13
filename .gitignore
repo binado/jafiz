@@ -13,3 +13,4 @@ build/
 !CLAUDE.md
 !CONTRIBUTING.md
 !CHANGELOG.md
+.DS_Store
