@@ -13,6 +13,14 @@ Caching
 
 .. autoclass:: thunk.CacheInfo
 
+Storage backends
+----------------
+
+.. autoclass:: thunk.Backend
+   :members: suffix, validate_result, write_entry, read_entry
+
+.. autoclass:: thunk.HDF5Backend
+
 Exceptions
 ----------
 

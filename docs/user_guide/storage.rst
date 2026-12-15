@@ -1,8 +1,27 @@
 Storage, layout, and invalidation
 =================================
 
-Each cached call maps to a single self-contained HDF5 file. There are no JSON
+By default, each cached call maps to a single self-contained HDF5 file. There are no JSON
 sidecars, lockfiles, databases, or duplicated input arrays.
+
+Custom backends
+---------------
+
+Pass a :class:`thunk.Backend` instance to ``@thunk.cache(backend=...)``.
+The default is :class:`thunk.HDF5Backend`. The backend chooses the result
+types and file format. Argument hashing and atomic replacement stay in thunk.
+
+Choose a unique suffix such as ``.data.zip`` for each incompatible format.
+The suffix starts with a dot followed by an ASCII letter or digit, then
+letters, digits, dots, underscores or hyphens. It determines which files
+``cache_info()`` counts and ``clear()`` removes. Backends sharing a suffix
+share the same files.
+
+The backend validates results before directory creation. Its writer receives
+an existing temporary file with a ``.tmp`` suffix. Write to that exact path
+and close it before returning. The reader should check the argument digest
+and payload integrity on every hit. Only use backends whose loading behavior
+you trust. The rest of this page describes the default backend.
 
 Directory layout
 ----------------

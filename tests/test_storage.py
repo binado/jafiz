@@ -282,9 +282,12 @@ def test_not_hdf5_and_atomic_write_behavior(
     with pytest.raises(thunk.StorageFormatError):
         read_entry(bad, digest_arguments({}))
 
-    dest = tmp_path / "out.h5"
-    key = digest_arguments({"x": 1})
-    write_entry(dest, 1, key)
+    @thunk.cache(directory=tmp_path)
+    def compute() -> int:
+        return 1
+
+    compute()
+    dest = compute.path()
     assert dest.stat().st_mode & 0o044
     before = dest.read_bytes()
 
@@ -293,6 +296,6 @@ def test_not_hdf5_and_atomic_write_behavior(
 
     monkeypatch.setattr(_atomic, "_publish", fail_publish)
     with pytest.raises(PermissionError):
-        write_entry(dest, 2, key)
+        compute.refresh()
     assert dest.read_bytes() == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["bad.h5", "out.h5"]
+    assert list(dest.parent.iterdir()) == [dest]
