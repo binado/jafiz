@@ -26,6 +26,10 @@ them:
    signal = np.random.default_rng(42).normal(size=2**20)
    frequency, power = mean_spectrum(signal)
 
+``thunk`` inspects runtime values rather than type annotations and keeps
+NumPy-only workflows free of JAX imports. Optional JAX support persists
+``jax.Array`` values and typed PRNG keys.
+
 .. warning::
 
    Use a trusted cache directory. The default PickleZip backend loads Python

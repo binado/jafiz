@@ -165,7 +165,7 @@ entry on the first call. No automatic migration takes place.
 The backend controls result storage. Argument hashing and atomic writes
 are shared. HDF5 (`.h5`) and PickleZip (`.zip`) can coexist in one cache.
 `cache_info()` and `clear()` only see the selected backend's suffix.
-Custom backends implement [`thunk.Backend`](src/thunk/_backend.py).
+Custom backends implement [`thunk.Backend`](https://thunk.readthedocs.io/en/latest/reference/api.html#thunk.Backend).
 
 ## Supported values, hashing, and storage costs
 
