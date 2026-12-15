@@ -1,6 +1,12 @@
 """Exception hierarchy for thunk."""
 
-__all__ = ["DigestMismatchError", "StorageFormatError", "ThunkError", "ValueTypeError"]
+__all__ = [
+    "CacheFileNotFoundError",
+    "DigestMismatchError",
+    "StorageFormatError",
+    "ThunkError",
+    "ValueTypeError",
+]
 
 
 class ThunkError(Exception):
@@ -35,4 +41,15 @@ class DigestMismatchError(ThunkError, ValueError):
     Subclasses both :exc:`ThunkError` and :exc:`ValueError`. Raised when a
     cache file was swapped with another entry or modified on disk; ``thunk``
     propagates the error instead of silently recomputing.
+    """
+
+
+class CacheFileNotFoundError(ThunkError, FileNotFoundError):
+    """A backend found no cache entry file at the requested path.
+
+    Subclasses both :exc:`ThunkError` and :exc:`FileNotFoundError`. Backends raise
+    it from ``read_entry`` when the entry file itself is missing, for example
+    because it was deleted after the existence check. ``thunk`` treats it as a
+    cache miss and recomputes. Any other :exc:`FileNotFoundError` raised while
+    restoring a result propagates instead of being mistaken for a miss.
     """

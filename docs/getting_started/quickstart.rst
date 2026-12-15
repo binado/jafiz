@@ -4,6 +4,9 @@ Quickstart
 This page walks through decorating an expensive function, reusing cached
 results across Python sessions, and managing cache entries explicitly.
 
+Use a trusted cache directory. The default backend loads pickles, which
+can execute code. See :doc:`/user_guide/storage` for backend options.
+
 Caching a function
 ------------------
 
@@ -33,11 +36,11 @@ Decorate any deterministic synchronous Python function with
    plt.plot(frequency, power, color="steelblue")
 
 On the first call, ``mean_spectrum`` runs and writes the returned arrays to a
-single HDF5 file:
+single ZIP file:
 
 .. code-block:: text
 
-   .thunk/__main__.mean_spectrum/1/<call-sha256>.h5
+   .thunk/__main__.mean_spectrum/1/<call-sha256>.zip
 
 Restart the kernel or Python process and run the same call again: ``thunk``
 hashes the bound arguments, verifies the stored file, and returns the saved
@@ -71,7 +74,7 @@ management methods:
 
    result = simulate(x, verbose=True)       # compute on miss, load on hit
    present = simulate.exists(x)             # True (checks for a regular file)
-   location = simulate.path(x)              # Path("results/.../2/<digest>.h5")
+   location = simulate.path(x)              # Path("results/.../2/<digest>.zip")
    result = simulate.refresh(x)             # recompute and atomically replace
    info = simulate.cache_info()             # info.entries and info.size_bytes
 
@@ -105,7 +108,7 @@ Next steps
   static typing.
 - :doc:`/user_guide/values` details every supported input and output type and
   how hashing works.
-- :doc:`/user_guide/storage` explains the directory layout, HDF5 file format,
+- :doc:`/user_guide/storage` explains the directory layout, storage backends,
   atomic writes, and integrity checks.
 - :doc:`/user_guide/jax` explains caching ``jax.Array`` values and typed PRNG
   keys.

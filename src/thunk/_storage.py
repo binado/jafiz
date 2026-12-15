@@ -11,9 +11,14 @@ import h5py
 import numpy as np
 
 from . import _jax
-from ._atomic import atomic_write
 from ._digest import Hasher
-from ._errors import DigestMismatchError, StorageFormatError, ThunkError, ValueTypeError
+from ._errors import (
+    CacheFileNotFoundError,
+    DigestMismatchError,
+    StorageFormatError,
+    ThunkError,
+    ValueTypeError,
+)
 from ._values import is_numpy_scalar, numpy_scalar_dtype
 
 __all__ = ["read_entry", "write_entry"]
@@ -387,20 +392,18 @@ def _materialize_jax(value: Any) -> Any:
 
 
 def write_entry(path: Path, result: Any, argument_digest: str) -> None:
-    """Write ``result`` and metadata to a temporary HDF5 file, then replace ``path``."""
-
-    def write(temp: Path) -> None:
-        with h5py.File(temp, "w") as file:
-            _Writer().write(file, result, argument_digest)
-
-    atomic_write(path, write)
+    """Write the result and metadata to the supplied file."""
+    with h5py.File(path, "w") as file:
+        _Writer().write(file, result, argument_digest)
 
 
 def read_entry(path: Path, expected_argument_digest: str) -> Any:
     """Read, validate, and verify a cached HDF5 entry."""
     try:
         file = h5py.File(path, "r")
-    except (FileNotFoundError, IsADirectoryError, PermissionError):
+    except FileNotFoundError as exc:
+        raise CacheFileNotFoundError(f"{path}: no cache entry file") from exc
+    except (IsADirectoryError, PermissionError):
         raise
     except OSError as exc:
         raise StorageFormatError(f"{path}: not a readable HDF5 file: {exc}") from exc

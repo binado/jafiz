@@ -3,8 +3,8 @@ thunk
 
 ``thunk`` provides persistent disk memoization for scientific Python functions.
 Decorate a deterministic function with :func:`thunk.cache` to hash bound
-runtime arguments with length-framed SHA-256 and store results in single-entry
-HDF5 files under ``<directory>/<module>.<qualname>/<version>/<digest>.h5``.
+runtime arguments with length-framed SHA-256. By default, each result is stored
+in ``<directory>/<module>.<qualname>/<version>/<digest>.zip``.
 
 Restart a notebook kernel, tweak downstream analysis or plotting code, and run
 everything again to load the saved arrays from disk instead of recomputing
@@ -26,10 +26,16 @@ them:
    signal = np.random.default_rng(42).normal(size=2**20)
    frequency, power = mean_spectrum(signal)
 
-``thunk`` inspects runtime values rather than type annotations, never uses
-``pickle``, never imports classes from disk, and keeps NumPy-only workflows
-free of JAX imports. Optional JAX support persists ``jax.Array`` values and
-typed PRNG keys seamlessly.
+``thunk`` inspects runtime values rather than type annotations and keeps
+NumPy-only workflows free of JAX imports. Optional JAX support persists
+``jax.Array`` values and typed PRNG keys.
+
+.. warning::
+
+   Use a trusted cache directory. The default PickleZip backend loads Python
+   pickles, which can execute code. For HDF5 storage or existing ``.h5``
+   entries, install ``thunk[hdf5]`` and select :class:`thunk.HDF5Backend`.
+   See :doc:`user_guide/storage`.
 
 .. note::
 
@@ -44,7 +50,7 @@ Where to start
 
 - :doc:`getting_started/index`: install ``thunk`` and run your first cached
   computation.
-- :doc:`user_guide/index`: learn how caching, value hashing, HDF5 storage,
+- :doc:`user_guide/index`: learn how caching, value hashing, storage backends,
   optional JAX integration, error handling, and migration from 0.2.x work.
 - :doc:`reference/index`: browse the public API reference.
 

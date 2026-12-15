@@ -5,7 +5,7 @@ User guide
   target rules, and static typing.
 - :doc:`values`: supported inputs and outputs, strict type rules, arrays,
   dataclasses, and argument hashing.
-- :doc:`storage`: cache directory layout, single-entry HDF5 format, atomic
+- :doc:`storage`: cache directory layout, PickleZip and HDF5 formats, atomic
   writes, integrity checks, and invalidation.
 - :doc:`jax`: optional JAX array and typed PRNG key support.
 - :doc:`errors`: exception hierarchy, error paths, and failure safety.

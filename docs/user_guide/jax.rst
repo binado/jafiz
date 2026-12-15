@@ -3,7 +3,9 @@ JAX arrays and random keys
 
 ``thunk`` provides optional, runtime-detected persistence for ``jax.Array``
 values and typed JAX PRNG keys, including inside nested containers and
-dataclass inputs.
+dataclass inputs. The result guarantees below apply to the optional HDF5
+backend. :class:`thunk.PickleZipBackend` uses JAX's own pickle support,
+which can narrow 64-bit results when X64 is disabled.
 
 Install the optional extra (requires JAX 0.11.2 or newer):
 
@@ -75,9 +77,8 @@ or in Python before loading:
 
    jax.config.update("jax_enable_x64", True)
 
-``thunk`` never mutates JAX's global configuration and never silently narrows
-64-bit arrays to 32-bit. If X64 is disabled when restoring a 64-bit entry,
-``thunk`` raises :exc:`~thunk.ValueTypeError`.
+When X64 is disabled, PickleZip may restore 64-bit values at 32-bit precision.
+The HDF5 backend raises :exc:`~thunk.ValueTypeError`.
 
 Typed PRNG keys
 ---------------
@@ -126,11 +127,13 @@ Host transfer and device placement
 - **Inputs:** Computing the argument digest synchronizes JAX inputs to the host
   (via ``jax.device_get``) on every call, including cache hits, so argument
   changes are always observed.
-- **Outputs on a miss:** Result validation runs before touching disk without
+- **Outputs on a miss (HDF5):** Result validation runs before touching disk without
   copying arrays or transferring devices. During storage, each JAX output is
   transferred once to the host to write the HDF5 dataset and compute
   ``result_digest`` simultaneously.
-- **Outputs on a hit:** ``thunk`` reads the dataset onto the host, verifies
+- **Outputs on a hit (HDF5):** ``thunk`` reads the dataset onto the host, verifies
   ``result_digest`` without any ``jax.device_get`` round-trip, and places
   restored arrays onto JAX's default device via ``jax.device_put``. Sharding
   layouts are not persisted or restored.
+- **PickleZip:** JAX's own pickling handles outputs. ``thunk`` does not
+  validate them first, transfer them itself, or compute ``result_digest``.

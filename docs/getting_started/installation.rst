@@ -9,8 +9,29 @@ Install ``thunk`` from PyPI with ``uv`` or ``pip``:
    # or
    $ pip install thunk
 
-``thunk`` requires Python 3.12 or newer and installs ``h5py`` and ``numpy``
-automatically.
+``thunk`` requires Python 3.12 or newer and installs NumPy automatically.
+The default PickleZip backend uses the Python standard library.
+
+Optional HDF5 support
+---------------------
+
+To use :class:`thunk.HDF5Backend` or read existing ``.h5`` entries, install
+the ``hdf5`` extra and select the backend in your decorator.
+
+.. code-block:: console
+
+   $ uv add 'thunk[hdf5]'
+   # or
+   $ pip install 'thunk[hdf5]'
+
+.. code-block:: python
+
+   import thunk
+
+
+   @thunk.cache(backend=thunk.HDF5Backend())
+   def square(x):
+       return x * x
 
 Optional JAX support
 --------------------

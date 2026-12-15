@@ -3,17 +3,16 @@
 import re
 import stat
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import _digest, _storage
-from ._errors import StorageFormatError
-from ._values import validate_result
+from . import _digest
+from ._atomic import atomic_write
+from ._backend import Backend
+from ._errors import CacheFileNotFoundError, StorageFormatError
 
 __all__ = ["CacheNamespace", "CacheEntry", "CacheInfo"]
-
-_ENTRY_FILENAME = re.compile(r"^[0-9a-f]{64}\.h5$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +38,25 @@ class CacheNamespace:
     directory: Path
     name: str
     version: str
+    backend: Backend
+    suffix: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        backend = self.backend
+        if isinstance(backend, type) or not all(
+            callable(getattr(backend, name, None))
+            for name in ("validate_result", "write_entry", "read_entry")
+        ):
+            raise TypeError(
+                "backend must be an instance implementing thunk.Backend, "
+                f"got {backend!r}"
+            )
+        suffix = backend.suffix
+        if not isinstance(suffix, str):
+            raise TypeError(f"backend suffix must be a str, got {suffix!r}")
+        if not re.fullmatch(r"\.[A-Za-z0-9][A-Za-z0-9._-]*", suffix):
+            raise ValueError(f"invalid backend suffix: {suffix!r}")
+        object.__setattr__(self, "suffix", suffix)
 
     @property
     def _namespace_dir(self) -> Path:
@@ -87,8 +105,9 @@ class CacheNamespace:
             raise StorageFormatError(
                 f"{ver_dir}: cache directory escapes root {self.directory}"
             )
+        filename = re.compile(r"[0-9a-f]{64}" + re.escape(self.suffix))
         for entry in ver_dir.iterdir():
-            if not _ENTRY_FILENAME.fullmatch(entry.name):
+            if not filename.fullmatch(entry.name):
                 continue
             try:
                 st = entry.lstat()
@@ -107,7 +126,7 @@ class CacheEntry:
 
     @property
     def path(self) -> Path:
-        return self.namespace._version_dir / f"{self.digest}.h5"
+        return self.namespace._version_dir / f"{self.digest}{self.namespace.suffix}"
 
     def check(self) -> bool:
         """Check path safety and report whether the regular entry exists."""
@@ -131,17 +150,18 @@ class CacheEntry:
         """Return the hit status and the restored value, which may be None."""
         if self.check():
             try:
-                return True, _storage.read_entry(self.path, self.digest)
-            except FileNotFoundError:
+                return True, self.namespace.backend.read_entry(self.path, self.digest)
+            except CacheFileNotFoundError:
                 pass
         return False, None
 
     def store(self, result: Any) -> None:
-        validate_result(result)
+        backend = self.namespace.backend
+        backend.validate_result(result)
         self.namespace._check_directory_links()
         path = self.path
         path.parent.mkdir(parents=True, exist_ok=True)
-        _storage.write_entry(path, result, self.digest)
+        atomic_write(path, lambda temp: backend.write_entry(temp, result, self.digest))
 
     def exists(self) -> bool:
         try:

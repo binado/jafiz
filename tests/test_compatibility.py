@@ -22,13 +22,21 @@ def spectrum(x: np.ndarray, *, scale: float = 1.0) -> dict[str, Any]:
 def test_existing_entry_and_new_digests(tmp_path: Path) -> None:
     # Use a stable namespace independent of pytest's import mode.
     spectrum.__module__ = "example"
-    cached = thunk.cache(spectrum, directory=tmp_path, version="2")
+    cached = thunk.cache(
+        spectrum, directory=tmp_path, version="2", backend=thunk.HDF5Backend()
+    )
     x = np.arange(3, dtype=np.int32)
     path = cached.path(x)
     with h5py.File(FIXTURE, "r") as original:
         assert path.stem == original.attrs["argument_digest"]
         path.parent.mkdir(parents=True)
         shutil.copyfile(FIXTURE, path)
+        default = thunk.cache(spectrum, directory=tmp_path, version="2")
+        assert default.path(x) == path.with_suffix(".zip")
+        assert not default.exists(x)
+        default(x)
+        default.clear()
+        assert path.read_bytes() == FIXTURE.read_bytes()
         result = cached(x)
         assert result["a/b"] == spectrum(x)["a/b"]
         scalar, numbers, letters = result["data"]

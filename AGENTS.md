@@ -2,8 +2,11 @@
 
 Persistent disk memoization for scientific Python functions. `@thunk.cache`
 wraps synchronous Python functions in a typed `CachedFunction[P, R]` that hashes
-bound runtime arguments with length-framed SHA-256 and stores results in
-single-entry HDF5 files under `<directory>/<module>.<qualname>/<version>/<digest>.h5`.
+bound runtime arguments with length-framed SHA-256 and stores each result in one
+file under `<directory>/<module>.<qualname>/<version>/<digest><suffix>`. The
+default `PickleZipBackend` writes `.zip` files and unpickles on load, so cache
+directories must be trusted. The optional `HDF5Backend` (`thunk[hdf5]`) writes
+`.h5` files without pickle.
 See `README.md` for the user-facing workflow and contract.
 
 ## Commands
@@ -24,11 +27,13 @@ Tooling is uv + just. Python >= 3.12.
 Package is `src/thunk/`; private modules are underscore-prefixed and the public
 API is re-exported in `__init__.py` (`__all__`).
 
+- `_backend.py` — `Backend` protocol, lazy `HDF5Backend` wrapper, `DEFAULT_BACKEND`
+- `_pickle_zip.py` — `PickleZipBackend`: single-member ZIP, protocol 5 pickle, digest in the ZIP comment
 - `_cache.py` — `cache` overloads, `CachedFunction[P, R]`, target and option validation, argument binding, and function execution
 - `_entries.py` — `CacheNamespace` scopes entries to a function and version, `CacheEntry` manages one digest and file, and `CacheInfo` reports usage
 - `_values.py` — runtime value checks and result validation without device transfers
 - `_digest.py` — length-framed SHA-256 encoder shared by argument and result hashing
-- `_storage.py` — single-entry HDF5 writer/reader (`/result` tree with indexed dict children, `format_version`, `argument_digest`, `result_digest`)
+- `_storage.py` — HDF5 writer/reader (needs h5py, imported only by `HDF5Backend`) (`/result` tree with indexed dict children, `format_version`, `argument_digest`, `result_digest`)
 - `_jax.py` — optional lazy-imported JAX array and typed PRNG key support
 - `_atomic.py` — single-file atomic publication via temp file + `os.replace`
 - `_errors.py` — focused `ThunkError` hierarchy (`ValueTypeError`, `StorageFormatError`, `DigestMismatchError`)
@@ -36,7 +41,9 @@ API is re-exported in `__init__.py` (`__all__`).
 ## Conventions
 
 - Type handling is strict: exact Python scalar/container types (`True`, `1`, and `1.0` stay distinct; no `list` ↔ `tuple` or subclass coercion).
-- Never evaluate function annotations, inspect function bodies, use `pickle`, or import classes from disk.
+- Never evaluate function annotations, inspect function bodies, or use `pickle` for argument hashing. Only `PickleZipBackend` unpickles, and `HDF5Backend` never imports classes from disk.
+- Backends raise `CacheFileNotFoundError` only for a missing entry file (a cache miss). Other exceptions propagate. `backend` is validated at decoration time (`TypeError`).
+- Keep the default path free of h5py imports.
 - Keep NumPy-only usage free of JAX imports (`sys.modules.get("jax")` guard in `_jax.py`).
 - Runtime domain errors subclass `ThunkError` in `_errors.py` and are exported; decoration-time API misuse and call binding raise standard `TypeError` / `ValueError`.
 - Tests live in `tests/`; shared importable helpers live in `tests/helper_funcs.py`. Add a regression test with every fix.

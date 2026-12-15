@@ -1,27 +1,87 @@
 Storage, layout, and invalidation
 =================================
 
-Each cached call maps to a single self-contained HDF5 file. There are no JSON
-sidecars, lockfiles, databases, or duplicated input arrays.
+Each cached call maps to one file. PickleZip is the default. Both built-in
+backends use the same argument digest and publish entries atomically.
+
+PickleZip for trusted caches
+----------------------------
+
+Use :class:`thunk.PickleZipBackend` for results such as named tuples or
+dataclasses containing arrays. Define the class at module scope so Python
+can find it when loading the entry in a new session.
+
+.. code-block:: python
+
+   from typing import NamedTuple
+
+   import numpy as np
+   import thunk
+
+
+   class Stats(NamedTuple):
+       mean: float
+       samples: np.ndarray
+
+
+   @thunk.cache
+   def summarize(x: np.ndarray) -> Stats:
+       return Stats(float(x.mean()), x)
+
+.. warning::
+
+   Loading a pickle can execute code. Only use PickleZip when you trust
+   everyone who can write to the cache. CRC-32 detects accidental corruption
+   and does not authenticate the writer.
+
+Each ``.zip`` entry stores one uncompressed ``result.pkl`` member using
+pickle protocol 5. The reader checks the format version and argument digest
+in the ZIP comment before loading the result. Keep class names and dependencies
+compatible across sessions, or bump the cache version. Changing backends
+keeps the same call digest and selects a different file suffix.
+
+Custom backends
+---------------
+
+Pass a :class:`thunk.Backend` instance to ``@thunk.cache(backend=...)``.
+The backend chooses the result
+types and file format. Argument hashing and atomic replacement stay in thunk.
+
+Choose a unique suffix such as ``.data.zip`` for each incompatible format.
+The suffix starts with a dot followed by an ASCII letter or digit, then
+letters, digits, dots, underscores or hyphens. It determines which files
+``cache_info()`` counts and ``clear()`` removes. Backends sharing a suffix
+share the same files.
+
+The backend can validate results before directory creation. Its writer receives
+an existing temporary file with a ``.tmp`` suffix. Write to that exact path
+and close it before returning. The reader should check the argument digest
+and payload integrity on every hit. It must raise
+:exc:`~thunk.CacheFileNotFoundError` only when the entry file is missing, which
+``thunk`` treats as a cache miss. Any other exception, including a plain
+``FileNotFoundError``, propagates. Pass an instance rather than the class. A
+backend lacking ``validate_result``, ``write_entry``, ``read_entry`` or a string
+``suffix`` raises ``TypeError`` when the decorator is applied. Only use backends whose loading behavior
+you trust.
 
 Directory layout
 ----------------
 
-Entries are stored under:
+The default layout is shown below. HDF5 uses the same path with a ``.h5`` suffix.
 
 .. code-block:: text
 
-   <directory>/<module>.<qualname>/<version>/<call-sha256>.h5
+   <directory>/<module>.<qualname>/<version>/<call-sha256>.zip
 
 For example, a function ``mean_spectrum`` defined in a notebook or script
 (``__main__``) with default options writes to:
 
 .. code-block:: text
 
-   .thunk/__main__.mean_spectrum/1/<64-hex-digest>.h5
+   .thunk/__main__.mean_spectrum/1/<64-hex-digest>.zip
 
 Functions imported from a module use that module's full dotted name, such as
-``.thunk/mypkg.analysis.mean_spectrum/1/<digest>.h5``.
+``.thunk/mypkg.analysis.mean_spectrum/1/<digest>.zip``.
 
 Add ``.thunk/`` (or your configured ``directory``) to ``.gitignore`` so local
 caches stay out of version control.
@@ -45,7 +105,7 @@ Invalidation and lifecycle
   qualified name.
 - **Version retention and ``clear()``.** Old version directories remain on disk
   until you remove them. Calling :meth:`~thunk.CachedFunction.clear` deletes
-  only regular files matching ``<64-hex>.h5`` inside the function's *current*
+  only regular files matching ``<64-hex><backend suffix>`` inside the function's *current*
   version directory; neighboring functions, other versions, subdirectories,
   symbolic links, and unrelated files (such as notes or custom ``.h5`` files)
   are preserved.
@@ -53,8 +113,13 @@ Invalidation and lifecycle
 Single-entry HDF5 format
 ------------------------
 
-Every cache entry is an HDF5 file with three root attributes and a single root
-hard link named ``result``:
+To keep using existing ``.h5`` entries, install ``thunk[hdf5]`` and use
+``@thunk.cache(backend=thunk.HDF5Backend())`` with the original directory
+and version. The default backend ignores these entries and creates a new
+``.zip`` file on a miss. Neither backend migrates or clears the other's files.
+
+Each HDF5 file has three root attributes and a single root hard link named
+``result``:
 
 .. list-table::
    :header-rows: 1
@@ -100,11 +165,10 @@ Atomic publication
 
 On a cache miss or :meth:`~thunk.CachedFunction.refresh`:
 
-1. ``thunk`` executes the wrapped function and validates the return value
-   before touching the filesystem (without copying arrays or transferring JAX
-   arrays off-device).
-2. The result is written to a hidden temporary file in the target version
-   directory while computing ``result_digest`` in the same pass.
+1. ``thunk`` executes the function. HDF5 validates result types up front.
+   PickleZip checks picklability during serialization.
+2. The backend writes the result to a hidden temporary file in the target
+   version directory.
 3. Permissions are matched to an existing destination file (or the process
    umask for new files), and ``os.replace`` atomically publishes the entry.
 4. Any exception during computation, validation, serialization, or publication
@@ -118,15 +182,11 @@ An in-progress computation can recreate an entry after ``invalidate()`` or
 Integrity and filesystem safety
 -------------------------------
 
-On every cache hit, ``thunk`` checks:
-
-- neither the function namespace directory nor the version directory is a
-  symbolic link;
-- the entry path is a regular file (symbolic links are rejected);
-- ``format_version`` matches the supported version, ``/result`` is the sole
-  root member, and all container links are hard links;
-- ``argument_digest`` matches the digest computed for the current call; and
-- the SHA-256 recomputed while reading ``/result`` matches ``result_digest``.
+Before loading, ``thunk`` rejects symbolic links at the namespace, version
+and entry paths and requires a regular entry file. Both built-in backends
+check the format version and argument digest. PickleZip checks the ZIP
+member's CRC-32. HDF5 verifies hard links and compares the SHA-256 of the
+restored result tree against ``result_digest``.
 
 Both :meth:`~thunk.CachedFunction.clear` and :meth:`~thunk.CachedFunction.cache_info`
 verify that the resolved version directory stays two levels beneath the

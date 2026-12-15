@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol, overload
 
+from ._backend import DEFAULT_BACKEND, Backend
 from ._entries import CacheEntry, CacheInfo, CacheNamespace
 
 __all__ = ["cache", "CachedFunction"]
@@ -131,7 +132,7 @@ class CachedFunction[**P, R]:
     Instances are created by :func:`thunk.cache` and preserve ``__wrapped__``
     along with standard function metadata (``__name__``, ``__qualname__``,
     ``__module__``, and ``__doc__``). Calling the wrapper loads and verifies an
-    existing HDF5 cache entry or computes and atomically publishes one on a
+    existing cache entry or computes and atomically publishes one on a
     miss.
 
     Cache controls never consume keyword arguments belonging to the wrapped
@@ -166,6 +167,7 @@ class CachedFunction[**P, R]:
         directory: Path,
         version: str,
         ignore: tuple[str, ...],
+        backend: Backend = DEFAULT_BACKEND,
     ) -> None:
         signature, namespace = _validate_target(function)
         unknown = [name for name in ignore if name not in signature.parameters]
@@ -176,7 +178,7 @@ class CachedFunction[**P, R]:
         functools.update_wrapper(self, function)
         self._function = function
         self._signature = signature
-        self._namespace = CacheNamespace(directory, namespace, version)
+        self._namespace = CacheNamespace(directory, namespace, version, backend)
         self._ignore = frozenset(ignore)
 
     def __repr__(self) -> str:
@@ -328,8 +330,8 @@ class CachedFunction[**P, R]:
         Returns
         -------
         pathlib.Path
-            Path of the form
-            ``<directory>/<module>.<qualname>/<version>/<call-sha256>.h5``.
+            With the default backend, a path of the form
+            ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
 
         Raises
         ------
@@ -374,7 +376,7 @@ class CachedFunction[**P, R]:
     def cache_info(self) -> CacheInfo:
         """Count entry files and sum their sizes for the current version.
 
-        Counts only regular files matching ``<64-hex>.h5``. File contents are
+        Counts only regular files matching ``<64-hex><backend suffix>``. File contents are
         not read or validated. An absent version directory has zero entries
         and zero bytes.
 
@@ -389,7 +391,7 @@ class CachedFunction[**P, R]:
     def clear(self) -> None:
         """Remove only thunk entry files for this function's current version.
 
-        Deletes only regular files matching ``<64-hex>.h5`` inside the
+        Deletes only regular files matching ``<64-hex><backend suffix>`` inside the
         function's current version directory. Neighboring functions, other
         versions, subdirectories, symbolic links, and unrelated files are left
         untouched. Calling ``clear()`` when the version directory does not exist
@@ -416,6 +418,7 @@ def cache[**P, R](
     directory: PathLike = ".thunk",
     version: str = "1",
     ignore: Iterable[str] = (),
+    backend: Backend = DEFAULT_BACKEND,
 ) -> CachedFunction[P, R]: ...
 
 
@@ -427,6 +430,7 @@ def cache(
     directory: PathLike = ".thunk",
     version: str = "1",
     ignore: Iterable[str] = (),
+    backend: Backend = DEFAULT_BACKEND,
 ) -> _CacheDecorator: ...
 
 
@@ -437,19 +441,20 @@ def cache(
     directory: PathLike = ".thunk",
     version: str = "1",
     ignore: Iterable[str] = (),
+    backend: Backend = DEFAULT_BACKEND,
 ) -> CachedFunction[Any, Any] | _CacheDecorator:
     """Persistently memoize a deterministic synchronous Python function on disk.
 
     Supports bare decoration (``@thunk.cache``), configured decoration
     (``@thunk.cache(...)``), and wrapping an existing callable
-    (``thunk.cache(f, ...)``). Entries are stored as single HDF5 files under
-    ``<directory>/<module>.<qualname>/<version>/<call-sha256>.h5``.
+    (``thunk.cache(f, ...)``). By default entries are ZIP files under
+    ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
 
     Parameters
     ----------
     function : callable, optional
         Synchronous Python function to wrap. When omitted, returns a reusable
-        decorator configured with ``directory``, ``version``, and ``ignore``.
+        decorator configured with the supplied options.
     directory : str or os.PathLike[str], default ".thunk"
         Root cache directory shared across cached functions.
     version : str, default "1"
@@ -460,6 +465,10 @@ def cache(
         Parameter names excluded from the cache key. Ignored arguments are
         still validated against the function signature and forwarded to the
         wrapped function on cache misses.
+    backend : Backend, optional
+        Result storage implementation. Defaults to PickleZipBackend().
+        Only load pickles from trusted directories. Loading can execute code.
+        The backend does not change how arguments are hashed.
 
     Returns
     -------
@@ -495,6 +504,8 @@ def cache(
     ignored = _normalize_ignore(ignore)
 
     def decorate[**P, R](target: Callable[P, R], /) -> CachedFunction[P, R]:
-        return CachedFunction(target, directory=root, version=ver, ignore=ignored)
+        return CachedFunction(
+            target, directory=root, version=ver, ignore=ignored, backend=backend
+        )
 
     return decorate if function is None else decorate(function)
