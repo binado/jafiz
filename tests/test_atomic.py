@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from thunk._atomic import atomic_write
+from jafiz._atomic import atomic_write
 
 
 def test_new_file_uses_creation_permissions(

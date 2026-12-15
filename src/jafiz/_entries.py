@@ -48,7 +48,7 @@ class CacheNamespace:
             for name in ("validate_result", "write_entry", "read_entry")
         ):
             raise TypeError(
-                "backend must be an instance implementing thunk.Backend, "
+                "backend must be an instance implementing jafiz.Backend, "
                 f"got {backend!r}"
             )
         suffix = backend.suffix

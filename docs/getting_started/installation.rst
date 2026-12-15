@@ -1,35 +1,35 @@
 Installation
 ============
 
-Install ``thunk`` from PyPI with ``uv`` or ``pip``:
+Install ``jafiz`` from PyPI with ``uv`` or ``pip``:
 
 .. code-block:: console
 
-   $ uv add thunk
+   $ uv add jafiz
    # or
-   $ pip install thunk
+   $ pip install jafiz
 
-``thunk`` requires Python 3.12 or newer and installs NumPy automatically.
+``jafiz`` requires Python 3.12 or newer and installs NumPy automatically.
 The default PickleZip backend uses the Python standard library.
 
 Optional HDF5 support
 ---------------------
 
-To use :class:`thunk.HDF5Backend` or read existing ``.h5`` entries, install
+To use :class:`jafiz.HDF5Backend` or read existing ``.h5`` entries, install
 the ``hdf5`` extra and select the backend in your decorator.
 
 .. code-block:: console
 
-   $ uv add 'thunk[hdf5]'
+   $ uv add 'jafiz[hdf5]'
    # or
-   $ pip install 'thunk[hdf5]'
+   $ pip install 'jafiz[hdf5]'
 
 .. code-block:: python
 
-   import thunk
+   import jafiz
 
 
-   @thunk.cache(backend=thunk.HDF5Backend())
+   @jafiz.cache(backend=jafiz.HDF5Backend())
    def square(x):
        return x * x
 
@@ -41,13 +41,13 @@ newer), install the ``jax`` extra:
 
 .. code-block:: console
 
-   $ uv add 'thunk[jax]'
+   $ uv add 'jafiz[jax]'
    # or
-   $ pip install 'thunk[jax]'
+   $ pip install 'jafiz[jax]'
 
 For GPU or TPU support, install the matching JAX build from the
 `JAX installation guide <https://docs.jax.dev/en/latest/installation.html>`_.
-Importing ``thunk`` or caching NumPy-only functions never imports JAX.
+Importing ``jafiz`` or caching NumPy-only functions never imports JAX.
 
 Building the documentation
 --------------------------

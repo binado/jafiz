@@ -1,11 +1,11 @@
-# thunk
+# jafiz
 
-Persistent disk memoization for scientific Python functions. `@thunk.cache`
+Persistent disk memoization for scientific Python functions. `@jafiz.cache`
 wraps synchronous Python functions in a typed `CachedFunction[P, R]` that hashes
 bound runtime arguments with length-framed SHA-256 and stores each result in one
 file under `<directory>/<module>.<qualname>/<version>/<digest><suffix>`. The
 default `PickleZipBackend` writes `.zip` files and unpickles on load, so cache
-directories must be trusted. The optional `HDF5Backend` (`thunk[hdf5]`) writes
+directories must be trusted. The optional `HDF5Backend` (`jafiz[hdf5]`) writes
 `.h5` files without pickle.
 See `README.md` for the user-facing workflow and contract.
 
@@ -24,7 +24,7 @@ Tooling is uv + just. Python >= 3.12.
 
 ## Layout
 
-Package is `src/thunk/`; private modules are underscore-prefixed and the public
+Package is `src/jafiz/`; private modules are underscore-prefixed and the public
 API is re-exported in `__init__.py` (`__all__`).
 
 - `_backend.py` — `Backend` protocol, lazy `HDF5Backend` wrapper, `DEFAULT_BACKEND`
@@ -36,7 +36,7 @@ API is re-exported in `__init__.py` (`__all__`).
 - `_storage.py` — HDF5 writer/reader (needs h5py, imported only by `HDF5Backend`) (`/result` tree with indexed dict children, `format_version`, `argument_digest`, `result_digest`)
 - `_jax.py` — optional lazy-imported JAX array and typed PRNG key support
 - `_atomic.py` — single-file atomic publication via temp file + `os.replace`
-- `_errors.py` — focused `ThunkError` hierarchy (`ValueTypeError`, `StorageFormatError`, `DigestMismatchError`)
+- `_errors.py` — focused `JafizError` hierarchy (`ValueTypeError`, `StorageFormatError`, `DigestMismatchError`)
 
 ## Conventions
 
@@ -45,7 +45,7 @@ API is re-exported in `__init__.py` (`__all__`).
 - Backends raise `CacheFileNotFoundError` only for a missing entry file (a cache miss). Other exceptions propagate. `backend` is validated at decoration time (`TypeError`).
 - Keep the default path free of h5py imports.
 - Keep NumPy-only usage free of JAX imports (`sys.modules.get("jax")` guard in `_jax.py`).
-- Runtime domain errors subclass `ThunkError` in `_errors.py` and are exported; decoration-time API misuse and call binding raise standard `TypeError` / `ValueError`.
+- Runtime domain errors subclass `JafizError` in `_errors.py` and are exported; decoration-time API misuse and call binding raise standard `TypeError` / `ValueError`.
 - Tests live in `tests/`; shared importable helpers live in `tests/helper_funcs.py`. Add a regression test with every fix.
 - Ruff rules: `E4 E7 E9 F I UP`, target py312. Keep `ty check` clean.
 - Keep `uv.lock` in sync with `pyproject.toml` (`uv lock`).

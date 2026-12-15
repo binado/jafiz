@@ -62,12 +62,12 @@ def _build_namespace(function: Any) -> str:
     if not isinstance(qualname, str) or not qualname:
         raise ValueError("cached function must have a stable __qualname__")
     if getattr(function, "__name__", None) == "<lambda>":
-        raise ValueError("thunk.cache does not support lambda functions")
+        raise ValueError("jafiz.cache does not support lambda functions")
     if not all(part.isidentifier() for part in module.split(".")):
         raise ValueError(f"unsafe or unstable function __module__: {module!r}")
     qual_parts = qualname.split(".")
     if "<lambda>" in qual_parts:
-        raise ValueError("thunk.cache does not support lambda functions")
+        raise ValueError("jafiz.cache does not support lambda functions")
     if not all(part == "<locals>" or part.isidentifier() for part in qual_parts):
         raise ValueError(f"unsafe or unstable function __qualname__: {qualname!r}")
     namespace = f"{module}.{qualname}"
@@ -85,34 +85,34 @@ def _build_namespace(function: Any) -> str:
 def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
     if not callable(function):
         raise TypeError(
-            f"thunk.cache expects a callable, got {type(function).__name__}"
+            f"jafiz.cache expects a callable, got {type(function).__name__}"
         )
     if isinstance(function, type):
-        raise TypeError("thunk.cache does not support classes")
+        raise TypeError("jafiz.cache does not support classes")
     if isinstance(function, CachedFunction):
-        raise TypeError("thunk.cache target is already a CachedFunction")
+        raise TypeError("jafiz.cache target is already a CachedFunction")
     if inspect.ismethod(function):
-        raise TypeError("thunk.cache does not support bound methods")
+        raise TypeError("jafiz.cache does not support bound methods")
     if inspect.isbuiltin(function):
-        raise TypeError("thunk.cache does not support built-in callables")
+        raise TypeError("jafiz.cache does not support built-in callables")
     if not inspect.isroutine(function):
         raise TypeError(
-            "thunk.cache requires a synchronous Python function, "
+            "jafiz.cache requires a synchronous Python function, "
             f"got {type(function).__name__}"
         )
     unwrapped = inspect.unwrap(function)
     if not inspect.isfunction(unwrapped):
         raise TypeError(
-            "thunk.cache requires a synchronous Python function, "
+            "jafiz.cache requires a synchronous Python function, "
             f"got {type(function).__name__}"
         )
     for target in (function, unwrapped):
         if inspect.iscoroutinefunction(target):
-            raise TypeError("thunk.cache does not support async functions")
+            raise TypeError("jafiz.cache does not support async functions")
         if inspect.isgeneratorfunction(target):
-            raise TypeError("thunk.cache does not support generator functions")
+            raise TypeError("jafiz.cache does not support generator functions")
         if inspect.isasyncgenfunction(target):
-            raise TypeError("thunk.cache does not support async generator functions")
+            raise TypeError("jafiz.cache does not support async generator functions")
     try:
         if sys.version_info >= (3, 14):
             from annotationlib import Format
@@ -129,7 +129,7 @@ def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
 class CachedFunction[**P, R]:
     """A synchronous Python function wrapped with persistent disk memoization.
 
-    Instances are created by :func:`thunk.cache` and preserve ``__wrapped__``
+    Instances are created by :func:`jafiz.cache` and preserve ``__wrapped__``
     along with standard function metadata (``__name__``, ``__qualname__``,
     ``__module__``, and ``__doc__``). Calling the wrapper loads and verifies an
     existing cache entry or computes and atomically publishes one on a
@@ -389,7 +389,7 @@ class CachedFunction[**P, R]:
         return self._namespace.info()
 
     def clear(self) -> None:
-        """Remove only thunk entry files for this function's current version.
+        """Remove only jafiz entry files for this function's current version.
 
         Deletes only regular files matching ``<64-hex><backend suffix>`` inside the
         function's current version directory. Neighboring functions, other
@@ -415,7 +415,7 @@ def cache[**P, R](
     function: Callable[P, R],
     /,
     *,
-    directory: PathLike = ".thunk",
+    directory: PathLike = ".jafiz",
     version: str = "1",
     ignore: Iterable[str] = (),
     backend: Backend = DEFAULT_BACKEND,
@@ -427,7 +427,7 @@ def cache(
     function: None = None,
     /,
     *,
-    directory: PathLike = ".thunk",
+    directory: PathLike = ".jafiz",
     version: str = "1",
     ignore: Iterable[str] = (),
     backend: Backend = DEFAULT_BACKEND,
@@ -438,16 +438,16 @@ def cache(
     function: Callable[..., Any] | None = None,
     /,
     *,
-    directory: PathLike = ".thunk",
+    directory: PathLike = ".jafiz",
     version: str = "1",
     ignore: Iterable[str] = (),
     backend: Backend = DEFAULT_BACKEND,
 ) -> CachedFunction[Any, Any] | _CacheDecorator:
     """Persistently memoize a deterministic synchronous Python function on disk.
 
-    Supports bare decoration (``@thunk.cache``), configured decoration
-    (``@thunk.cache(...)``), and wrapping an existing callable
-    (``thunk.cache(f, ...)``). By default entries are ZIP files under
+    Supports bare decoration (``@jafiz.cache``), configured decoration
+    (``@jafiz.cache(...)``), and wrapping an existing callable
+    (``jafiz.cache(f, ...)``). By default entries are ZIP files under
     ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
 
     Parameters
@@ -455,7 +455,7 @@ def cache(
     function : callable, optional
         Synchronous Python function to wrap. When omitted, returns a reusable
         decorator configured with the supplied options.
-    directory : str or os.PathLike[str], default ".thunk"
+    directory : str or os.PathLike[str], default ".jafiz"
         Root cache directory shared across cached functions.
     version : str, default "1"
         Explicit computation revision, restricted to a single safe path
@@ -494,8 +494,8 @@ def cache(
     Examples
     --------
     >>> import numpy as np
-    >>> import thunk
-    >>> @thunk.cache(directory="results", version="1", ignore=("verbose",))
+    >>> import jafiz
+    >>> @jafiz.cache(directory="results", version="1", ignore=("verbose",))
     ... def scale(x: np.ndarray, factor: float = 2.0, *, verbose: bool = False):
     ...     return x * factor
     """

@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import numpy as np
 import pytest
 
-from thunk import (
+from jafiz import (
     DigestMismatchError,
     PickleZipBackend,
     StorageFormatError,

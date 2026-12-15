@@ -11,17 +11,17 @@ Caching a function
 ------------------
 
 Decorate any deterministic synchronous Python function with
-:func:`thunk.cache`:
+:func:`jafiz.cache`:
 
 .. code-block:: python
 
    import matplotlib.pyplot as plt
    import numpy as np
-   import thunk
+   import jafiz
 
 
    # Cell 1
-   @thunk.cache
+   @jafiz.cache
    def mean_spectrum(signal, *, window=1024):
        frames = signal.reshape(-1, window)
        power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -40,32 +40,32 @@ single ZIP file:
 
 .. code-block:: text
 
-   .thunk/__main__.mean_spectrum/1/<call-sha256>.zip
+   .jafiz/__main__.mean_spectrum/1/<call-sha256>.zip
 
-Restart the kernel or Python process and run the same call again: ``thunk``
+Restart the kernel or Python process and run the same call again: ``jafiz``
 hashes the bound arguments, verifies the stored file, and returns the saved
 ``(frequency, power)`` tuple without re-running the FFT.
 
 Passing ``window=512`` creates a separate entry. Equivalent calls—such as
 ``mean_spectrum(signal)`` and ``mean_spectrum(signal, window=1024)``—map to the
-same entry. Removing ``@thunk.cache`` leaves an ordinary Python function.
+same entry. Removing ``@jafiz.cache`` leaves an ordinary Python function.
 
 Configuring and managing entries
 --------------------------------
 
 Configure the cache root, computation version, and non-semantic parameters with
-keyword arguments on :func:`thunk.cache`:
+keyword arguments on :func:`jafiz.cache`:
 
 .. code-block:: python
 
-   @thunk.cache(directory="results", version="2", ignore=("workers", "verbose"))
+   @jafiz.cache(directory="results", version="2", ignore=("workers", "verbose"))
    def simulate(x, *, seed=42, workers=4, verbose=False):
        if verbose:
            print(f"running on {workers} workers")
        rng = np.random.default_rng(seed)
        return x + rng.normal(size=x.shape)
 
-The decorated object is a :class:`thunk.CachedFunction` with explicit
+The decorated object is a :class:`jafiz.CachedFunction` with explicit
 management methods:
 
 .. code-block:: python
@@ -90,15 +90,15 @@ all entries for version ``"2"``.
 Explicit invalidation
 ---------------------
 
-``thunk`` does not hash source code or track external dependencies. Whenever
+``jafiz`` does not hash source code or track external dependencies. Whenever
 you change the algorithm inside a cached function, bump ``version``:
 
 .. code-block:: python
 
-   @thunk.cache(directory="results", version="3", ignore=("workers", "verbose"))
+   @jafiz.cache(directory="results", version="3", ignore=("workers", "verbose"))
    def simulate(x, *, seed=42, workers=4, verbose=False): ...
 
-Add ``.thunk/`` (or your chosen cache directory) to ``.gitignore`` so local
+Add ``.jafiz/`` (or your chosen cache directory) to ``.gitignore`` so local
 caches stay out of version control.
 
 Next steps

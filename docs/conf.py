@@ -1,4 +1,4 @@
-"""Sphinx configuration for the thunk documentation."""
+"""Sphinx configuration for the jafiz documentation."""
 
 import sys
 import tomllib
@@ -12,7 +12,7 @@ with (ROOT / "pyproject.toml").open("rb") as project_file:
 
 project = project_metadata["name"]
 release = project_metadata["version"]
-copyright = "2026, thunk contributors"
+copyright = "2026, jafiz contributors"
 
 extensions = [
     "sphinx.ext.autodoc",

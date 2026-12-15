@@ -1,8 +1,8 @@
 Caching functions
 =================
 
-:func:`thunk.cache` wraps a synchronous Python function in a typed
-:class:`thunk.CachedFunction` that memoizes calls to disk.
+:func:`jafiz.cache` wraps a synchronous Python function in a typed
+:class:`jafiz.CachedFunction` that memoizes calls to disk.
 
 Decorator and wrapping forms
 ----------------------------
@@ -11,17 +11,17 @@ Three equivalent calling styles are supported:
 
 .. code-block:: python
 
-   import thunk
+   import jafiz
 
 
-   # 1. Bare decorator (default directory=".thunk", version="1", ignore=())
-   @thunk.cache
+   # 1. Bare decorator (default directory=".jafiz", version="1", ignore=())
+   @jafiz.cache
    def bare(x: int) -> int:
        return x * 2
 
 
-   # 2. Configured decorator (also works with empty parentheses @thunk.cache())
-   @thunk.cache(directory="results", version="2", ignore=("workers", "verbose"))
+   # 2. Configured decorator (also works with empty parentheses @jafiz.cache())
+   @jafiz.cache(directory="results", version="2", ignore=("workers", "verbose"))
    def simulate(x: float, *, seed: int = 42, workers: int = 4, verbose: bool = False) -> float:
        return x + seed
 
@@ -31,14 +31,14 @@ Three equivalent calling styles are supported:
        return x + 1
 
 
-   cached_plain = thunk.cache(plain, directory="results", version="1")
+   cached_plain = jafiz.cache(plain, directory="results", version="1")
 
-Calling ``thunk.cache(...)`` without a function returns a reusable decorator
+Calling ``jafiz.cache(...)`` without a function returns a reusable decorator
 that can be applied to multiple functions:
 
 .. code-block:: python
 
-   project_cache = thunk.cache(directory="results", ignore=("debug",))
+   project_cache = jafiz.cache(directory="results", ignore=("debug",))
 
 
    @project_cache
@@ -64,7 +64,7 @@ Options
      - Default
      - Meaning
    * - ``directory``
-     - ``".thunk"``
+     - ``".jafiz"``
      - Cache root directory (``str`` or ``os.PathLike[str]``) shared across
        multiple cached functions. Must be non-empty and free of NUL bytes.
    * - ``version``
@@ -89,7 +89,7 @@ parameters can be ignored as whole parameters by passing their names in
 Management methods
 ------------------
 
-Every :class:`thunk.CachedFunction` supports the following operations.
+Every :class:`jafiz.CachedFunction` supports the following operations.
 
 .. list-table::
    :header-rows: 1
@@ -100,29 +100,29 @@ Every :class:`thunk.CachedFunction` supports the following operations.
    * - ``f(*args, **kwargs)``
      - Bind and hash arguments, verify and load an existing entry on a hit, or
        compute and atomically publish on a miss.
-   * - :meth:`~thunk.CachedFunction.refresh`
+   * - :meth:`~jafiz.CachedFunction.refresh`
      - Always execute the wrapped function and atomically replace only the
        entry for those arguments on success.
-   * - :meth:`~thunk.CachedFunction.exists`
+   * - :meth:`~jafiz.CachedFunction.exists`
      - Check whether a regular file exists at the entry path without reading,
        validating, creating directories, or running the function.
-   * - :meth:`~thunk.CachedFunction.path`
+   * - :meth:`~jafiz.CachedFunction.path`
      - Compute the entry ``pathlib.Path`` without touching the filesystem or
        running the function.
-   * - :meth:`~thunk.CachedFunction.invalidate`
+   * - :meth:`~jafiz.CachedFunction.invalidate`
      - Remove a single entry using the same argument binding, defaults, and
        ignored parameters as a call. Even a corrupt file can be removed.
-   * - :meth:`~thunk.CachedFunction.cache_info`
-     - Return a :class:`thunk.CacheInfo` snapshot with the number of regular
+   * - :meth:`~jafiz.CachedFunction.cache_info`
+     - Return a :class:`jafiz.CacheInfo` snapshot with the number of regular
        entry files (``entries``) and their total size (``size_bytes``) for this
        version. This scans filenames and metadata without loading results.
-   * - :meth:`~thunk.CachedFunction.clear`
+   * - :meth:`~jafiz.CachedFunction.clear`
      - Delete entries for the current function, version and backend suffix.
 
 Control names never collide with wrapped parameters
 ---------------------------------------------------
 
-All call-taking methods on :class:`thunk.CachedFunction` accept ``self``
+All call-taking methods on :class:`jafiz.CachedFunction` accept ``self``
 positionally only (``def __call__(self, /, *args, **kwargs)``). Cache controls
 therefore never consume keyword arguments meant for the wrapped function, even
 if the wrapped function defines parameters named ``self``, ``directory``,
@@ -131,7 +131,7 @@ if the wrapped function defines parameters named ``self``, ``directory``,
 
 .. code-block:: python
 
-   @thunk.cache
+   @jafiz.cache
    def fetch(path: str, *, refresh: bool = False, version: str = "a") -> dict[str, object]:
        return {"path": path, "refresh": refresh, "version": version}
 
@@ -143,7 +143,7 @@ if the wrapped function defines parameters named ``self``, ``directory``,
 Supported targets
 -----------------
 
-``thunk.cache`` accepts synchronous Python functions with inspectable
+``jafiz.cache`` accepts synchronous Python functions with inspectable
 signatures and safe, stable ``__module__`` and ``__qualname__`` attributes.
 Wrapped synchronous functions—such as ``@jax.jit`` functions or decorators
 using ``functools.wraps``—are supported as long as ``inspect.unwrap`` reaches a
@@ -156,14 +156,14 @@ The following targets are rejected at decoration time:
   (``TypeError``);
 - classes, callable instances (objects defining ``__call__``), bound methods,
   built-in callables, and ``functools.partial`` objects (``TypeError``);
-- functions already wrapped as a :class:`thunk.CachedFunction` (``TypeError``);
+- functions already wrapped as a :class:`jafiz.CachedFunction` (``TypeError``);
 - functions whose ``__module__`` or ``__qualname__`` is missing or contains
   unsafe path characters (``ValueError``).
 
 Static typing and metadata
 --------------------------
 
-``thunk`` ships a ``py.typed`` marker and types :class:`thunk.CachedFunction`
+``jafiz`` ships a ``py.typed`` marker and types :class:`jafiz.CachedFunction`
 as ``CachedFunction[P, R]``. Static type checkers preserve the wrapped
 function's parameter specification and return type across calls and management
 methods.
@@ -172,11 +172,11 @@ methods.
 - ``f.exists(*args, **kwargs)`` returns ``bool``.
 - ``f.path(*args, **kwargs)`` returns ``pathlib.Path``.
 - ``f.invalidate(*args, **kwargs)`` returns ``bool`` (whether a file was removed).
-- ``f.cache_info()`` returns :class:`thunk.CacheInfo`.
+- ``f.cache_info()`` returns :class:`jafiz.CacheInfo`.
 - ``f.clear()`` returns ``None``.
 
 ``CachedFunction`` copies ``__wrapped__``, ``__name__``, ``__qualname__``,
 ``__module__``, and ``__doc__`` via ``functools.update_wrapper``, so
-``inspect.signature(f)`` reflects the wrapped function's parameters. ``thunk``
+``inspect.signature(f)`` reflects the wrapped function's parameters. ``jafiz``
 never evaluates type annotations (including deferred PEP 649 annotations on
 Python 3.14) and never inspects function bodies.

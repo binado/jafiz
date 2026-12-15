@@ -15,8 +15,8 @@ from ._digest import Hasher
 from ._errors import (
     CacheFileNotFoundError,
     DigestMismatchError,
+    JafizError,
     StorageFormatError,
-    ThunkError,
     ValueTypeError,
 )
 from ._values import is_numpy_scalar, numpy_scalar_dtype
@@ -412,7 +412,7 @@ def read_entry(path: Path, expected_argument_digest: str) -> Any:
     with file:
         try:
             host_value = reader.read(file, path, expected_argument_digest)
-        except ThunkError:
+        except JafizError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
             raise StorageFormatError(

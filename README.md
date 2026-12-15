@@ -1,4 +1,6 @@
-# thunk
+# jafiz
+
+*Já fiz* means “I already did it” in Portuguese.
 
 Persistent disk memoization for scientific Python functions.
 
@@ -8,29 +10,29 @@ Full user guides and the API reference are available on
 ## Installation
 
 ```console
-uv add thunk
+uv add jafiz
 # or
-pip install thunk
+pip install jafiz
 ```
 
-The base package requires NumPy. Install `thunk[hdf5]` to use HDF5.
+The base package requires NumPy. Install `jafiz[hdf5]` to use HDF5.
 **Use a trusted cache directory.** The default backend loads pickles, which
 can execute code.
 
 ## Quick start
 
-Decorate an expensive deterministic computation with `@thunk.cache`. Restart the
+Decorate an expensive deterministic computation with `@jafiz.cache`. Restart the
 notebook kernel, tweak downstream plotting code, and run all cells again to load
 the saved arrays from disk instead of recomputing them:
 
 ```python
 import matplotlib.pyplot as plt
 import numpy as np
-import thunk
+import jafiz
 
 
 # Cell 1
-@thunk.cache
+@jafiz.cache
 def mean_spectrum(signal, *, window=1024):
     frames = signal.reshape(-1, window)
     power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -57,13 +59,13 @@ function.
 
 ## API
 
-`thunk.cache` supports bare decoration (`@thunk.cache`), configured decoration
-(`@thunk.cache(...)`), and wrapping an existing function (`thunk.cache(f, ...)`).
+`jafiz.cache` supports bare decoration (`@jafiz.cache`), configured decoration
+(`@jafiz.cache(...)`), and wrapping an existing function (`jafiz.cache(f, ...)`).
 All three return a typed `CachedFunction[P, R]` that preserves `__wrapped__` and
 function metadata.
 
 ```python
-@thunk.cache(directory="results", version="2", ignore=("workers", "verbose"))
+@jafiz.cache(directory="results", version="2", ignore=("workers", "verbose"))
 def simulate(x, *, seed=42, workers=4, verbose=False): ...
 
 
@@ -80,7 +82,7 @@ simulate.clear()
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `directory` | `".thunk"` | Cache root shared by multiple functions (`str` or path-like). |
+| `directory` | `".jafiz"` | Cache root shared by multiple functions (`str` or path-like). |
 | `version` | `"1"` | Explicit computation revision, a single safe path component. |
 | `ignore` | `()` | Parameter names excluded from the cache key; still passed to the function. |
 
@@ -94,7 +96,7 @@ simulate.clear()
 | `f.path(*args, **kwargs) -> Path` | Derive the entry path without filesystem access or execution. |
 | `f.invalidate(*args, **kwargs) -> bool` | Delete one entry without reading it. Return `True` if removed and `False` if absent. |
 | `f.cache_info() -> CacheInfo` | Count regular entry files and sum their sizes (`entries`, `size_bytes`) for this function's current version without reading their contents. |
-| `f.clear() -> None` | Remove only thunk entry files for this function's current version. |
+| `f.clear() -> None` | Remove only jafiz entry files for this function's current version. |
 
 Cache controls never consume keyword arguments from the wrapped call, even if
 the wrapped function defines parameters named `self`, `directory`, `version`,
@@ -109,7 +111,7 @@ By default, entries are stored under
 
 ```text
 <directory>/<module>.<qualname>/<version>/<call-sha256>.zip
-.thunk/__main__.mean_spectrum/1/<digest>.zip
+.jafiz/__main__.mean_spectrum/1/<digest>.zip
 ```
 
 - **You own invalidation.** Bump `version` whenever code, closure state,
@@ -126,14 +128,14 @@ By default, entries are stored under
   and unrelated files.
 - **Concurrency.** Concurrent misses can run the same function more than once.
   The last successful atomic replacement wins.
-- **Git.** Add `.thunk/` to `.gitignore` so local caches stay out of version
+- **Git.** Add `.jafiz/` to `.gitignore` so local caches stay out of version
   control.
 
 ## Storage backends
 
-The default `thunk.PickleZipBackend()` accepts picklable results, including
+The default `jafiz.PickleZipBackend()` accepts picklable results, including
 dataclasses and named tuples. It stores the entire result
-in one uncompressed ZIP member using pickle protocol 5. On a cache hit, thunk reads
+in one uncompressed ZIP member using pickle protocol 5. On a cache hit, jafiz reads
 the full member into memory and verifies its CRC-32 checksum before unpickling.
 Missing result classes and exceptions such as `ValueError` or `RuntimeError`
 from restoration hooks propagate without recomputing the result.
@@ -145,7 +147,7 @@ sessions and bump `version` when their definitions become incompatible.
 from dataclasses import dataclass
 
 import numpy as np
-import thunk
+import jafiz
 
 
 @dataclass
@@ -154,20 +156,20 @@ class Summary:
     samples: np.ndarray
 
 
-@thunk.cache
+@jafiz.cache
 def summarize(x: np.ndarray) -> Summary:
     return Summary(float(x.mean()), x)
 ```
 
-**To reuse existing HDF5 entries**, run `uv add 'thunk[hdf5]'` and use
-`@thunk.cache(backend=thunk.HDF5Backend())` with the same directory and
+**To reuse existing HDF5 entries**, run `uv add 'jafiz[hdf5]'` and use
+`@jafiz.cache(backend=jafiz.HDF5Backend())` with the same directory and
 version. The default ignores existing `.h5` files and computes a new `.zip`
 entry on the first call. No automatic migration takes place.
 
 The backend controls result storage. Argument hashing and atomic writes
 are shared. HDF5 (`.h5`) and PickleZip (`.zip`) can coexist in one cache.
 `cache_info()` and `clear()` only see the selected backend's suffix.
-Custom backends implement [`thunk.Backend`](https://thunk.readthedocs.io/en/latest/reference/api.html#thunk.Backend).
+Custom backends implement [`jafiz.Backend`](https://thunk.readthedocs.io/en/latest/reference/api.html#jafiz.Backend).
 
 ## Supported values, hashing, and storage costs
 
@@ -189,7 +191,7 @@ supported.
 | Dataclass instances | Yes (module, qualname, and fields) | Unsupported (`ValueTypeError`) |
 | NumPy numeric and boolean scalars (`biufc`) | Yes (distinct from Python scalars and 0-D arrays) | Yes (dtype preserved) |
 | NumPy arrays (`biufcUS` dtypes) | Yes (layout and endianness normalized) | Yes |
-| JAX arrays and typed PRNG keys | Yes (optional `thunk[jax]`) | Yes |
+| JAX arrays and typed PRNG keys | Yes (optional `jafiz[jax]`) | Yes |
 
 - **Storage and compute costs.** Each backend writes one file per entry.
   PickleZip checks CRC-32 on read. HDF5 verifies a SHA-256 result digest.
@@ -209,22 +211,22 @@ supported.
 Install the optional integration (JAX 0.11.2 or newer):
 
 ```console
-uv add 'thunk[jax]'
+uv add 'jafiz[jax]'
 # or
-pip install 'thunk[jax]'
+pip install 'jafiz[jax]'
 ```
 
 NumPy arrays, JAX arrays, and typed PRNG keys are detected from runtime values,
-including inside nested containers and dataclass inputs. Importing `thunk` or
+including inside nested containers and dataclass inputs. Importing `jafiz` or
 caching NumPy-only functions never imports JAX.
 
 ```python
 import jax
 import jax.numpy as jnp
-import thunk
+import jafiz
 
 
-@thunk.cache
+@jafiz.cache
 @jax.jit
 def simulate(x: jax.Array, key: jax.Array, *, scale: float = 0.1) -> jax.Array:
     return x + scale * jax.random.normal(key, x.shape, dtype=x.dtype)
@@ -242,7 +244,7 @@ result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
   `float16/32/64`, and `complex64/128`. Extended dtypes such as `bfloat16` and
   `float8` are rejected. Loading `int64`, `uint64`, `float64`, or `complex128`
   requires `JAX_ENABLE_X64=1` or `jax.config.update("jax_enable_x64", True)`;
-  `thunk` raises `ValueTypeError` instead of narrowing.
+  `jafiz` raises `ValueTypeError` instead of narrowing.
 - Supported typed PRNG keys: `threefry2x32`, `threefry4x32`, `philox2x32`,
   `philox4x32`, `rbg`, and `unsafe_rbg` (including batched and empty arrays).
   Restoration uses the stored implementation regardless of JAX's current
@@ -252,11 +254,18 @@ result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
   and non-addressable arrays are rejected with an argument or nested path.
   Loading places arrays on JAX's default device without restoring sharding.
 
-## Migration from 0.2.x
+## Migrating from thunk
+
+Replace the `thunk` dependency and imports with `jafiz`. If you catch
+`ThunkError`, use `JafizError`. The default cache directory is now `.jafiz`.
+To reuse the default HDF5 cache from thunk 0.3, install `jafiz[hdf5]` and use
+`@jafiz.cache(directory=".thunk", backend=jafiz.HDF5Backend())`.
+
+### Migration from 0.2.x
 
 | 0.2.x workflow | Replacement |
 | --- | --- |
-| `thunk.cache(f, outdir="results/sim-v2")` | `thunk.cache(f, directory="results", version="2")` with automatic function namespacing |
+| `thunk.cache(f, outdir="results/sim-v2")` | `jafiz.cache(f, directory="results", version="2")` with automatic function namespacing |
 | `thunk.cache(f, outdir=..., refresh=True)` | Call `f.refresh(...)` for each forced recomputation |
 | `Annotated[..., thunk.Skip()]` | `ignore=("parameter_name",)` |
 | `thunk.fn(f).flatten(...)` followed by `cached(...)` | Call the decorated function directly |

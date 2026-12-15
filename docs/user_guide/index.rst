@@ -9,7 +9,7 @@ User guide
   writes, integrity checks, and invalidation.
 - :doc:`jax`: optional JAX array and typed PRNG key support.
 - :doc:`errors`: exception hierarchy, error paths, and failure safety.
-- :doc:`migration`: migrating workflows from ``thunk`` 0.2.x.
+- :doc:`migration`: migrating workflows from ``jafiz`` 0.2.x.
 
 .. toctree::
    :hidden:
