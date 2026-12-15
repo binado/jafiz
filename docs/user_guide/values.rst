@@ -1,9 +1,10 @@
 Supported values and hashing
 ============================
 
-``thunk`` determines cache keys and output encodings strictly from **runtime
-values**. It never evaluates type annotations, never uses ``pickle``, and never
-imports classes from disk.
+``thunk`` hashes runtime arguments without evaluating type annotations.
+The output rules here describe the default HDF5 backend.
+:class:`thunk.PickleZipBackend` accepts picklable results and uses the
+same argument hashing rules.
 
 Argument binding and equivalence
 --------------------------------

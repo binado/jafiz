@@ -10,6 +10,7 @@ def test_version_and_exports() -> None:
         "CacheInfo",
         "DigestMismatchError",
         "HDF5Backend",
+        "PickleZipBackend",
         "StorageFormatError",
         "ThunkError",
         "ValueTypeError",

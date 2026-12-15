@@ -117,7 +117,7 @@ By default, entries are stored under
   functions from modules. The same applies to closures sharing a qualified name.
 - **Lifecycle.** Old versions remain on disk until cleared explicitly. There is
   no source hashing, dependency tracking, automatic expiry, or eviction.
-  `clear()` removes only thunk `<64-hex>.h5` regular files inside the function's
+  `clear()` removes only matching entry files inside the function's
   current version directory and preserves neighboring functions, other versions,
   and unrelated files.
 - **Concurrency.** Concurrent misses can run the same function more than once.
@@ -127,25 +127,20 @@ By default, entries are stored under
 
 ## Storage backends
 
-Pass a backend instance to `@thunk.cache(backend=...)`. The default is
-`thunk.HDF5Backend()`. Implement [`thunk.Backend`](src/thunk/_backend.py)
-to choose the result types, file suffix, and how to write and verify each
-entry. Thunk handles argument hashing, paths, and atomic replacement.
-Use a distinct suffix for each format so `clear()` and `cache_info()`
-operate on just that format.
+HDF5 is the default. To cache a picklable result such as a dataclass or
+named tuple, use `thunk.PickleZipBackend()`. It stores the entire result
+in one uncompressed ZIP member using pickle protocol 5. ZIP checks the
+CRC-32 checksum on read.
 
-The [pickle + NPY prototype](examples/pickle_npy.py) is a source-tree example.
-It restores importable dataclasses and named tuples and stores plain NumPy
-arrays separately inside the same ZIP file. **Use only with trusted caches.**
-Loading a pickle can execute arbitrary code. The prototype checks the argument
-digest and uses ZIP checksums for corruption detection.
+**Use PickleZip only with trusted cache directories.** Loading a pickle can
+execute code. Keep result classes importable under the same names across
+sessions and bump `version` when their definitions become incompatible.
 
 ```python
 from dataclasses import dataclass
 
 import numpy as np
 import thunk
-from examples.pickle_npy import PickleNpyBackend
 
 
 @dataclass
@@ -154,10 +149,15 @@ class Summary:
     samples: np.ndarray
 
 
-@thunk.cache(backend=PickleNpyBackend())
+@thunk.cache(backend=thunk.PickleZipBackend())
 def summarize(x: np.ndarray) -> Summary:
     return Summary(float(x.mean()), x)
 ```
+
+The backend controls result storage. Argument hashing and atomic writes
+are shared. HDF5 (`.h5`) and PickleZip (`.zip`) can coexist in one cache.
+`cache_info()` and `clear()` only see the selected backend's suffix.
+Custom backends implement [`thunk.Backend`](src/thunk/_backend.py).
 
 ## Supported values, hashing, and storage costs
 
@@ -226,6 +226,9 @@ x = jnp.zeros((100, 3), dtype=jnp.float32)
 key = jax.random.key(42, impl="threefry2x32")
 result = simulate(x, key, scale=0.2)
 ```
+
+These rules apply to argument hashing and HDF5 results. PickleZip delegates
+result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
 
 - Supported numeric dtypes: `bool`, `int8/16/32/64`, `uint8/16/32/64`,
   `float16/32/64`, and `complex64/128`. Extended dtypes such as `bfloat16` and

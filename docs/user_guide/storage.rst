@@ -4,6 +4,42 @@ Storage, layout, and invalidation
 By default, each cached call maps to a single self-contained HDF5 file. There are no JSON
 sidecars, lockfiles, databases, or duplicated input arrays.
 
+PickleZip for trusted caches
+----------------------------
+
+Use :class:`thunk.PickleZipBackend` for results such as named tuples or
+dataclasses containing arrays. Define the class at module scope so Python
+can find it when loading the entry in a new session.
+
+.. code-block:: python
+
+   from typing import NamedTuple
+
+   import numpy as np
+   import thunk
+
+
+   class Stats(NamedTuple):
+       mean: float
+       samples: np.ndarray
+
+
+   @thunk.cache(backend=thunk.PickleZipBackend())
+   def summarize(x: np.ndarray) -> Stats:
+       return Stats(float(x.mean()), x)
+
+.. warning::
+
+   Loading a pickle can execute code. Only use PickleZip when you trust
+   everyone who can write to the cache. CRC-32 detects accidental corruption
+   and does not authenticate the writer.
+
+Each ``.zip`` entry stores one uncompressed ``result.pkl`` member using
+pickle protocol 5. The reader checks the format version and argument digest
+in the ZIP comment before loading the result. Keep class names and dependencies
+compatible across sessions, or bump the cache version. Changing backends
+keeps the same call digest and selects a different file suffix.
+
 Custom backends
 ---------------
 
@@ -17,7 +53,7 @@ letters, digits, dots, underscores or hyphens. It determines which files
 ``cache_info()`` counts and ``clear()`` removes. Backends sharing a suffix
 share the same files.
 
-The backend validates results before directory creation. Its writer receives
+The backend can validate results before directory creation. Its writer receives
 an existing temporary file with a ``.tmp`` suffix. Write to that exact path
 and close it before returning. The reader should check the argument digest
 and payload integrity on every hit. Only use backends whose loading behavior

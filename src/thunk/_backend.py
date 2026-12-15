@@ -15,7 +15,7 @@ class Backend(Protocol):
         ...
 
     def validate_result(self, result: Any, /) -> None:
-        """Reject unsupported results before thunk creates directories."""
+        """Perform any preflight checks. Serialization may also reject results."""
         ...
 
     def write_entry(self, path: Path, result: Any, argument_digest: str, /) -> None:
@@ -23,7 +23,7 @@ class Backend(Protocol):
         ...
 
     def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
-        """Verify the stored call digest and payload, then restore the result."""
+        """Restore and verify a result. Reserve FileNotFoundError for missing entries."""
         ...
 
 

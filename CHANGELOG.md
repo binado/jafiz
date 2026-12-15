@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Choose result storage with `@thunk.cache(backend=...)`. HDF5 remains the
+  default. `PickleZipBackend` stores picklable results in trusted caches,
+  and the `Backend` protocol supports custom single-file formats.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

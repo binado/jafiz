@@ -1,0 +1,75 @@
+"""Single-member ZIP storage for trusted pickle results."""
+
+import pickle
+from pathlib import Path
+from typing import Any
+from zipfile import ZIP_STORED, BadZipFile, ZipFile
+
+from ._errors import DigestMismatchError, StorageFormatError, ValueTypeError
+
+_COMMENT_PREFIX = b"thunk-pickle-zip-v1:"
+_RESULT_MEMBER = "result.pkl"
+
+
+class PickleZipBackend:
+    """Store picklable results in one uncompressed ZIP member.
+
+    Pickle can execute arbitrary code on load. Use this backend only with
+    trusted cache directories and keep result classes importable on cache hits.
+    """
+
+    suffix = ".zip"
+
+    def validate_result(self, result: Any, /) -> None:
+        """Defer the picklability check until writing."""
+
+    def write_entry(self, path: Path, result: Any, argument_digest: str, /) -> None:
+        with ZipFile(path, "w", compression=ZIP_STORED) as archive:
+            archive.comment = _COMMENT_PREFIX + argument_digest.encode("ascii")
+            with archive.open(_RESULT_MEMBER, "w", force_zip64=True) as stream:
+                try:
+                    pickle.dump(result, stream, protocol=5)
+                except (pickle.PicklingError, AttributeError, TypeError) as exc:
+                    raise ValueTypeError(f"result: cannot pickle value: {exc}") from exc
+
+    def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
+        try:
+            archive = ZipFile(path)
+        except BadZipFile as exc:
+            raise StorageFormatError(f"{path}: unreadable pickle ZIP entry") from exc
+
+        with archive:
+            if not archive.comment.startswith(_COMMENT_PREFIX):
+                raise StorageFormatError(f"{path}: unsupported pickle ZIP format")
+            if archive.comment != _COMMENT_PREFIX + expected_argument_digest.encode(
+                "ascii"
+            ):
+                raise DigestMismatchError(f"{path}: argument digest mismatch")
+            members = archive.infolist()
+            if (
+                len(members) != 1
+                or members[0].filename != _RESULT_MEMBER
+                or members[0].compress_type != ZIP_STORED
+            ):
+                raise StorageFormatError(f"{path}: invalid pickle ZIP member")
+            try:
+                with archive.open(members[0]) as stream:
+                    result = pickle.load(stream)
+                    # Pickle stops at its STOP opcode. ZIP checks CRC at member EOF.
+                    trailing = stream.read(1)
+            except (
+                BadZipFile,
+                pickle.UnpicklingError,
+                EOFError,
+                ImportError,
+                AttributeError,
+                ValueError,
+                FileNotFoundError,
+                RuntimeError,
+            ) as exc:
+                raise StorageFormatError(
+                    f"{path}: unreadable pickle ZIP entry"
+                ) from exc
+            if trailing:
+                raise StorageFormatError(f"{path}: trailing data after ZIP pickle")
+            return result

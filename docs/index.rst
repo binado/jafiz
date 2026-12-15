@@ -3,8 +3,8 @@ thunk
 
 ``thunk`` provides persistent disk memoization for scientific Python functions.
 Decorate a deterministic function with :func:`thunk.cache` to hash bound
-runtime arguments with length-framed SHA-256 and store results in single-entry
-HDF5 files under ``<directory>/<module>.<qualname>/<version>/<digest>.h5``.
+runtime arguments with length-framed SHA-256. By default, each result is stored
+in ``<directory>/<module>.<qualname>/<version>/<digest>.h5``.
 
 Restart a notebook kernel, tweak downstream analysis or plotting code, and run
 everything again to load the saved arrays from disk instead of recomputing
@@ -26,10 +26,9 @@ them:
    signal = np.random.default_rng(42).normal(size=2**20)
    frequency, power = mean_spectrum(signal)
 
-``thunk`` inspects runtime values rather than type annotations, never uses
-``pickle``, never imports classes from disk, and keeps NumPy-only workflows
-free of JAX imports. Optional JAX support persists ``jax.Array`` values and
-typed PRNG keys seamlessly.
+The default HDF5 backend stores scientific values without pickle. For
+picklable classes such as dataclasses, see :doc:`user_guide/storage`.
+NumPy-only workflows require no JAX imports.
 
 .. note::
 

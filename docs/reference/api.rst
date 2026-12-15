@@ -21,6 +21,8 @@ Storage backends
 
 .. autoclass:: thunk.HDF5Backend
 
+.. autoclass:: thunk.PickleZipBackend
+
 Exceptions
 ----------
 

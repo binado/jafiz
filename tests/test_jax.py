@@ -453,3 +453,27 @@ def test_failed_host_transfer_preserves_entry(
         make.refresh(2)
     assert entry.read_bytes() == before
     assert list(entry.parent.iterdir()) == [entry]
+
+
+def test_pickle_zip_restores_jax_in_fresh_process(tmp_path: Path) -> None:
+    @thunk.cache(directory=tmp_path, backend=thunk.PickleZipBackend())
+    def simulate() -> tuple[jax.Array, jax.Array]:
+        return jax.numpy.arange(4), jax.random.key(77)
+
+    simulate()
+    run_fresh(f"""
+        import jax
+        import numpy as np
+        import thunk
+
+        from pathlib import Path
+
+        backend = thunk.PickleZipBackend()
+        path = Path({str(simulate.path())!r})
+        values, key = backend.read_entry(path, path.stem)
+        assert isinstance(values, jax.Array)
+        np.testing.assert_array_equal(values, np.arange(4))
+        np.testing.assert_array_equal(
+            jax.random.key_data(key), jax.random.key_data(jax.random.key(77))
+        )
+    """)

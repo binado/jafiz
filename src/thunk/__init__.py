@@ -11,6 +11,7 @@ from ._errors import (
     ThunkError,
     ValueTypeError,
 )
+from ._pickle_zip import PickleZipBackend
 
 __version__ = version("thunk")
 
@@ -20,6 +21,7 @@ __all__ = [
     "CacheInfo",
     "DigestMismatchError",
     "HDF5Backend",
+    "PickleZipBackend",
     "StorageFormatError",
     "ThunkError",
     "ValueTypeError",

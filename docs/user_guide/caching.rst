@@ -75,6 +75,9 @@ Options
      - ``()``
      - Iterable of parameter names (exact ``str``) excluded from the cache key.
        Passing a bare ``str`` or ``bytes`` raises ``TypeError``.
+   * - ``backend``
+     - ``HDF5Backend()``
+     - Result storage instance. See :doc:`storage` for PickleZip and custom backends.
 
 Every name in ``ignore`` must exist in the wrapped function's signature, or
 decoration fails immediately with ``ValueError``. Ignored arguments are still
@@ -114,8 +117,7 @@ Every :class:`thunk.CachedFunction` supports the following operations.
        entry files (``entries``) and their total size (``size_bytes``) for this
        version. This scans filenames and metadata without loading results.
    * - :meth:`~thunk.CachedFunction.clear`
-     - Delete only thunk ``<64-hex>.h5`` entry files for this function's
-       current version.
+     - Delete entries for the current function, version and backend suffix.
 
 Control names never collide with wrapped parameters
 ---------------------------------------------------

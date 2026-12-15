@@ -3,7 +3,9 @@ JAX arrays and random keys
 
 ``thunk`` provides optional, runtime-detected persistence for ``jax.Array``
 values and typed JAX PRNG keys, including inside nested containers and
-dataclass inputs.
+dataclass inputs. The result guarantees below apply to the default HDF5
+backend. :class:`thunk.PickleZipBackend` uses JAX's own pickle support,
+which can narrow 64-bit results when X64 is disabled.
 
 Install the optional extra (requires JAX 0.11.2 or newer):
 

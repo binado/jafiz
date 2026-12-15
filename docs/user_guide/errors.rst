@@ -29,14 +29,14 @@ All runtime domain errors raised deliberately by ``thunk`` inherit from
        dtype/PRNG), or restoring a 64-bit JAX array with X64 disabled.
    * - :exc:`~thunk.StorageFormatError`
      - ``ThunkError``, ``ValueError``
-     - Unreadable or non-HDF5 entry file, unsupported ``format_version``,
+     - Unreadable entry file, failed ZIP checksum, unsupported ``format_version``,
        malformed HDF5 structure or attributes, non-hard links inside an entry,
        non-regular file at the entry path, symlinked namespace/version
        directory, or a version directory escaping the configured root.
    * - :exc:`~thunk.DigestMismatchError`
      - ``ThunkError``, ``ValueError``
      - An existing entry's ``argument_digest`` disagrees with the requested
-       call (for example a swapped file) or its recomputed payload hash
+       call (for example a swapped file) or its recomputed HDF5 payload hash
        disagrees with ``result_digest`` (tampered or corrupted content).
 
 Standard Python exceptions are raised for non-domain failures:
@@ -50,11 +50,15 @@ Standard Python exceptions are raised for non-domain failures:
 - **Filesystem errors** (such as ``PermissionError`` or ``IsADirectoryError``
   when a directory occupies the entry path) propagate unchanged.
 
+PickleZip needs result classes that are importable and compatible with their
+saved state. If an entry cannot be restored after a class change, use
+``refresh()`` or bump ``version``.
+
 Path-aware diagnostics
 ----------------------
 
-:exc:`~thunk.ValueTypeError` messages identify the exact parameter or nested
-path where validation failed:
+:exc:`~thunk.ValueTypeError` messages for arguments and HDF5 results
+identify the parameter or nested path where validation failed:
 
 .. code-block:: text
 
