@@ -1,38 +1,38 @@
 JAX arrays and random keys
 ==========================
 
-``thunk`` provides optional, runtime-detected persistence for ``jax.Array``
+``jafiz`` provides optional, runtime-detected persistence for ``jax.Array``
 values and typed JAX PRNG keys, including inside nested containers and
 dataclass inputs. The result guarantees below apply to the optional HDF5
-backend. :class:`thunk.PickleZipBackend` uses JAX's own pickle support,
+backend. :class:`jafiz.PickleZipBackend` uses JAX's own pickle support,
 which can narrow 64-bit results when X64 is disabled.
 
 Install the optional extra (requires JAX 0.11.2 or newer):
 
 .. code-block:: console
 
-   $ uv add 'thunk[jax]'
+   $ uv add 'jafiz[jax]'
    # or
-   $ pip install 'thunk[jax]'
+   $ pip install 'jafiz[jax]'
 
-Importing ``thunk`` or caching NumPy-only functions **never imports JAX**.
-``thunk`` checks ``sys.modules.get("jax")`` before inspecting values for
+Importing ``jafiz`` or caching NumPy-only functions **never imports JAX**.
+``jafiz`` checks ``sys.modules.get("jax")`` before inspecting values for
 ``jax.Array``, so JAX is only touched once your code has already imported it.
 
 Caching JAX functions
 ---------------------
 
-Place :func:`thunk.cache` outside ``@jax.jit`` (or pass ``jax.jit(fn)`` to
-``thunk.cache``) so caching runs on concrete arrays outside tracing:
+Place :func:`jafiz.cache` outside ``@jax.jit`` (or pass ``jax.jit(fn)`` to
+``jafiz.cache``) so caching runs on concrete arrays outside tracing:
 
 .. code-block:: python
 
    import jax
    import jax.numpy as jnp
-   import thunk
+   import jafiz
 
 
-   @thunk.cache
+   @jafiz.cache
    @jax.jit
    def simulate(x: jax.Array, key: jax.Array, *, scale: float = 0.1) -> jax.Array:
        return x + scale * jax.random.normal(key, x.shape, dtype=x.dtype)
@@ -44,7 +44,7 @@ Place :func:`thunk.cache` outside ``@jax.jit`` (or pass ``jax.jit(fn)`` to
 
 Never call a cached function *inside* a ``jax.jit``, ``jax.vmap``, or
 ``jax.grad`` transformation: traced arguments are rejected with
-:exc:`~thunk.ValueTypeError`.
+:exc:`~jafiz.ValueTypeError`.
 
 Supported numeric dtypes and X64
 --------------------------------
@@ -60,7 +60,7 @@ Supported numeric ``jax.Array`` dtypes are:
 Zero-dimensional arrays, empty shapes (such as ``(0,)`` or ``(2, 0, 3)``), and
 non-finite values (``NaN``, ``inf``, ``-inf``, ``-0.0``) round-trip cleanly.
 Extended dtypes such as ``bfloat16`` and ``float8`` are rejected with
-:exc:`~thunk.ValueTypeError`; cast to a standard dtype before caching.
+:exc:`~jafiz.ValueTypeError`; cast to a standard dtype before caching.
 
 Loading a cached ``int64``, ``uint64``, ``float64``, or ``complex128`` array
 requires JAX 64-bit mode to be enabled:
@@ -78,7 +78,7 @@ or in Python before loading:
    jax.config.update("jax_enable_x64", True)
 
 When X64 is disabled, PickleZip may restore 64-bit values at 32-bit precision.
-The HDF5 backend raises :exc:`~thunk.ValueTypeError`.
+The HDF5 backend raises :exc:`~jafiz.ValueTypeError`.
 
 Typed PRNG keys
 ---------------
@@ -94,14 +94,14 @@ key arrays) are supported for all built-in JAX implementations:
 - ``unsafe_rbg``
 
 Keys are stored as ``uint32`` key data tagged with ``jax_kind="prng_key"`` and
-``jax_impl=<implementation>``. On restoration, ``thunk`` wraps the key data
+``jax_impl=<implementation>``. On restoration, ``jafiz`` wraps the key data
 using the stored implementation regardless of JAX's current default PRNG
 configuration.
 
 - Legacy ``uint32`` keys from ``jax.random.PRNGKey(...)`` are stored as
   ordinary numeric JAX arrays (``jax_kind="array"``).
 - Custom PRNG implementations defined via ``jax.extend.random`` are rejected
-  with :exc:`~thunk.ValueTypeError`.
+  with :exc:`~jafiz.ValueTypeError`.
 - NumPy arrays, legacy ``PRNGKey`` arrays, typed keys, and keys with different
   implementations (for example ``rbg`` vs ``unsafe_rbg``) always hash
   distinctly, even when their underlying ``uint32`` bits are identical.
@@ -109,7 +109,7 @@ configuration.
 Rejected JAX values
 -------------------
 
-The following JAX values raise :exc:`~thunk.ValueTypeError` with the offending
+The following JAX values raise :exc:`~jafiz.ValueTypeError` with the offending
 argument or nested result path:
 
 - **Weakly typed arrays** (for example ``jnp.asarray(1)``): specify an explicit
@@ -131,9 +131,9 @@ Host transfer and device placement
   copying arrays or transferring devices. During storage, each JAX output is
   transferred once to the host to write the HDF5 dataset and compute
   ``result_digest`` simultaneously.
-- **Outputs on a hit (HDF5):** ``thunk`` reads the dataset onto the host, verifies
+- **Outputs on a hit (HDF5):** ``jafiz`` reads the dataset onto the host, verifies
   ``result_digest`` without any ``jax.device_get`` round-trip, and places
   restored arrays onto JAX's default device via ``jax.device_put``. Sharding
   layouts are not persisted or restored.
-- **PickleZip:** JAX's own pickling handles outputs. ``thunk`` does not
+- **PickleZip:** JAX's own pickling handles outputs. ``jafiz`` does not
   validate them first, transfer them itself, or compute ``result_digest``.

@@ -1,37 +1,37 @@
 Public API
 ==========
 
-.. module:: thunk
+.. module:: jafiz
 
 Caching
 -------
 
-.. autofunction:: thunk.cache
+.. autofunction:: jafiz.cache
 
-.. autoclass:: thunk.CachedFunction
+.. autoclass:: jafiz.CachedFunction
    :members: __call__, refresh, exists, path, invalidate, cache_info, clear
 
-.. autoclass:: thunk.CacheInfo
+.. autoclass:: jafiz.CacheInfo
 
 Storage backends
 ----------------
 
-.. autoclass:: thunk.Backend
+.. autoclass:: jafiz.Backend
    :members: suffix, validate_result, write_entry, read_entry
 
-.. autoclass:: thunk.HDF5Backend
+.. autoclass:: jafiz.HDF5Backend
 
-.. autoclass:: thunk.PickleZipBackend
+.. autoclass:: jafiz.PickleZipBackend
 
 Exceptions
 ----------
 
-.. autoexception:: thunk.ThunkError
+.. autoexception:: jafiz.JafizError
 
-.. autoexception:: thunk.ValueTypeError
+.. autoexception:: jafiz.ValueTypeError
 
-.. autoexception:: thunk.StorageFormatError
+.. autoexception:: jafiz.StorageFormatError
 
-.. autoexception:: thunk.DigestMismatchError
+.. autoexception:: jafiz.DigestMismatchError
 
-.. autoexception:: thunk.CacheFileNotFoundError
+.. autoexception:: jafiz.CacheFileNotFoundError

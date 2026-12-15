@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 from test_fresh_process import run_fresh
 
-import thunk
-from thunk import _jax
-from thunk._digest import digest_arguments, digest_value
-from thunk._storage import read_entry, write_entry
-from thunk._values import validate_result
+import jafiz
+from jafiz import _jax
+from jafiz._digest import digest_arguments, digest_value
+from jafiz._storage import read_entry, write_entry
+from jafiz._values import validate_result
 
 if TYPE_CHECKING:
     import jax
@@ -53,7 +53,7 @@ def test_numeric_roundtrip(
         x = jax.device_put(raw)
         calls = 0
 
-        @thunk.cache(directory=tmp_path)
+        @jafiz.cache(directory=tmp_path)
         def identity(a: jax.Array, n: int = 1) -> jax.Array:
             nonlocal calls
             calls += 1
@@ -74,7 +74,7 @@ def test_nonfinite(tmp_path: Path, dtype: str) -> None:
     with jax.enable_x64():
         x = jax.numpy.asarray([np.nan, np.inf, -np.inf, -0.0], dtype=dtype)
 
-        @thunk.cache(directory=tmp_path)
+        @jafiz.cache(directory=tmp_path)
         def identity(a: jax.Array) -> jax.Array:
             return a
 
@@ -91,7 +91,7 @@ def test_key_roundtrip(
     x = jax.random.split(key, shape) if shape else key
     calls = 0
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def keep_key(k: jax.Array) -> jax.Array:
         nonlocal calls
         calls += 1
@@ -132,7 +132,7 @@ def test_nested_jax_inputs_outputs_and_no_redundant_hit_transfer(
     )
     calls = 0
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def run(x: MixedInput) -> Any:
         nonlocal calls
         calls += 1
@@ -167,7 +167,7 @@ def test_jit_wrapped_function_caching(tmp_path: Path) -> None:
         calls += 1
         return x * scale
 
-    cached = thunk.cache(jax.jit(sim), directory=tmp_path)
+    cached = jafiz.cache(jax.jit(sim), directory=tmp_path)
     x = jax.numpy.arange(4, dtype=jax.numpy.float32)
     assert_array(cached(x), x * 2.0)
     assert_array(cached(x), x * 2.0)
@@ -190,11 +190,11 @@ def test_invalid_arrays_rejected_and_preserve_entries(
 ) -> None:
     bad_out: list[Any] = []
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def accept_input(x: jax.Array) -> jax.Array:
         return x
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def produce_output(seed: int) -> jax.Array:
         if bad_out:
             return bad_out[0]
@@ -217,7 +217,7 @@ def test_invalid_arrays_rejected_and_preserve_entries(
             accept_input(val)
             return val
 
-        with pytest.raises(thunk.ValueTypeError, match="x:.*tracers.*outside"):
+        with pytest.raises(jafiz.ValueTypeError, match="x:.*tracers.*outside"):
             jax.jit(tracing)(good)
         assert entry.read_bytes() == before
         return
@@ -233,25 +233,25 @@ def test_invalid_arrays_rejected_and_preserve_entries(
         x, message = jax.numpy.ones(2, dtype=kind), "unsupported JAX dtype.*cast"
 
     # Invalid input fails before execution.
-    with pytest.raises(thunk.ValueTypeError, match=f"x:.*{message}"):
+    with pytest.raises(jafiz.ValueTypeError, match=f"x:.*{message}"):
         accept_input(x)
 
     # Invalid output on refresh preserves existing entry and leaves no temps.
     bad_out.append(x)
-    with pytest.raises(thunk.ValueTypeError, match=f"result:.*{message}"):
+    with pytest.raises(jafiz.ValueTypeError, match=f"result:.*{message}"):
         produce_output.refresh(1)
     assert entry.read_bytes() == before
     assert list(entry.parent.iterdir()) == [entry]
 
 
 def test_nested_jax_error_path(tmp_path: Path) -> None:
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def f(x: Any) -> int:
         raise AssertionError("body must not run")
 
     value = (MixedInput(np.ones(2), {"bad": [jax.numpy.asarray(1)]}, ()), None)
     with pytest.raises(
-        thunk.ValueTypeError, match=r"x\[0\]\.arrays\['bad'\]\[0\]:.*weakly"
+        jafiz.ValueTypeError, match=r"x\[0\]\.arrays\['bad'\]\[0\]:.*weakly"
     ):
         f(value)
 
@@ -259,7 +259,7 @@ def test_nested_jax_error_path(tmp_path: Path) -> None:
 def test_legacy_key_and_digest_tags(tmp_path: Path) -> None:
     x = jax.random.PRNGKey(0)
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def identity(k: jax.Array) -> jax.Array:
         return k
 
@@ -338,7 +338,7 @@ def test_malformed_jax_storage(tmp_path: Path, corruption: str) -> None:
                 )
                 if corruption != "numeric_string":
                     ds.attrs["jax_impl"] = "threefry2x32"
-    with pytest.raises(thunk.StorageFormatError, match="result:"):
+    with pytest.raises(jafiz.StorageFormatError, match="result:"):
         read_entry(path, key)
 
 
@@ -346,11 +346,11 @@ def test_x64_fresh_processes(tmp_path: Path) -> None:
     run_fresh(f"""
         import jax
         import numpy as np
-        import thunk
+        import jafiz
 
         jax.config.update("jax_enable_x64", True)
 
-        @thunk.cache(backend=thunk.HDF5Backend(), directory={str(tmp_path)!r})
+        @jafiz.cache(backend=jafiz.HDF5Backend(), directory={str(tmp_path)!r})
         def make(dtype_name: str) -> jax.Array:
             return jax.numpy.asarray([2**40], dtype=dtype_name)
 
@@ -362,18 +362,18 @@ def test_x64_fresh_processes(tmp_path: Path) -> None:
     """)
     run_fresh(f"""
         import jax
-        import thunk
+        import jafiz
 
         jax.config.update("jax_enable_x64", False)
 
-        @thunk.cache(backend=thunk.HDF5Backend(), directory={str(tmp_path)!r})
+        @jafiz.cache(backend=jafiz.HDF5Backend(), directory={str(tmp_path)!r})
         def make(dtype_name: str) -> jax.Array:
             raise AssertionError("body must not run")
 
         for dtype in ["int64", "uint64", "float64", "complex128"]:
             try:
                 make(dtype)
-            except thunk.ValueTypeError as exc:
+            except jafiz.ValueTypeError as exc:
                 assert "JAX_ENABLE_X64" in str(exc)
             else:
                 raise AssertionError("silently narrowed " + dtype)
@@ -384,9 +384,9 @@ def test_importing_jax_after_numpy_cache(tmp_path: Path) -> None:
     run_fresh(f"""
         import sys
         import numpy as np
-        import thunk
+        import jafiz
 
-        @thunk.cache(directory={str(tmp_path)!r})
+        @jafiz.cache(directory={str(tmp_path)!r})
         def numpy_only(x: np.ndarray) -> np.ndarray:
             return x + 1
 
@@ -395,7 +395,7 @@ def test_importing_jax_after_numpy_cache(tmp_path: Path) -> None:
 
         import jax
 
-        @thunk.cache(directory={str(tmp_path)!r})
+        @jafiz.cache(directory={str(tmp_path)!r})
         def jax_only(x: jax.Array) -> jax.Array:
             return x + 1
 
@@ -424,12 +424,12 @@ def test_custom_prng_rejected(tmp_path: Path, name: str) -> None:
         jax.numpy.zeros(2, dtype="uint32"), impl=implementation
     )
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def f(x: jax.Array) -> jax.Array:
         raise AssertionError("body must not run")
 
     with pytest.raises(
-        thunk.ValueTypeError, match="x: unsupported PRNG implementation"
+        jafiz.ValueTypeError, match="x: unsupported PRNG implementation"
     ):
         f(key)
 
@@ -437,7 +437,7 @@ def test_custom_prng_rejected(tmp_path: Path, name: str) -> None:
 def test_failed_host_transfer_preserves_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def make(n: int) -> jax.Array:
         return jax.numpy.ones(n, dtype=jax.numpy.float32)
 
@@ -456,7 +456,7 @@ def test_failed_host_transfer_preserves_entry(
 
 
 def test_pickle_zip_restores_jax_in_fresh_process(tmp_path: Path) -> None:
-    @thunk.cache(directory=tmp_path, backend=thunk.PickleZipBackend())
+    @jafiz.cache(directory=tmp_path, backend=jafiz.PickleZipBackend())
     def simulate() -> tuple[jax.Array, jax.Array]:
         return jax.numpy.arange(4), jax.random.key(77)
 
@@ -464,11 +464,11 @@ def test_pickle_zip_restores_jax_in_fresh_process(tmp_path: Path) -> None:
     run_fresh(f"""
         import jax
         import numpy as np
-        import thunk
+        import jafiz
 
         from pathlib import Path
 
-        backend = thunk.PickleZipBackend()
+        backend = jafiz.PickleZipBackend()
         path = Path({str(simulate.path())!r})
         values, key = backend.read_entry(path, path.stem)
         assert isinstance(values, jax.Array)

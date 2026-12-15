@@ -7,7 +7,7 @@ from typing import Any
 import h5py
 import numpy as np
 
-import thunk
+import jafiz
 
 FIXTURE = Path(__file__).parent / "fixtures" / "e471b46.h5"
 
@@ -22,8 +22,8 @@ def spectrum(x: np.ndarray, *, scale: float = 1.0) -> dict[str, Any]:
 def test_existing_entry_and_new_digests(tmp_path: Path) -> None:
     # Use a stable namespace independent of pytest's import mode.
     spectrum.__module__ = "example"
-    cached = thunk.cache(
-        spectrum, directory=tmp_path, version="2", backend=thunk.HDF5Backend()
+    cached = jafiz.cache(
+        spectrum, directory=tmp_path, version="2", backend=jafiz.HDF5Backend()
     )
     x = np.arange(3, dtype=np.int32)
     path = cached.path(x)
@@ -31,7 +31,7 @@ def test_existing_entry_and_new_digests(tmp_path: Path) -> None:
         assert path.stem == original.attrs["argument_digest"]
         path.parent.mkdir(parents=True)
         shutil.copyfile(FIXTURE, path)
-        default = thunk.cache(spectrum, directory=tmp_path, version="2")
+        default = jafiz.cache(spectrum, directory=tmp_path, version="2")
         assert default.path(x) == path.with_suffix(".zip")
         assert not default.exists(x)
         default(x)

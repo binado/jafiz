@@ -13,8 +13,8 @@ import h5py
 import numpy as np
 import pytest
 
-import thunk
-from thunk import _atomic, _digest
+import jafiz
+from jafiz import _atomic, _digest
 
 
 @dataclass(frozen=True)
@@ -29,27 +29,27 @@ def test_decorator_forms_and_metadata(
     monkeypatch.chdir(tmp_path)
     calls: list[int] = []
 
-    @thunk.cache
+    @jafiz.cache
     def bare(x: int) -> int:
         """Bare docstring."""
         calls.append(x)
         return x * 2
 
-    @thunk.cache()
+    @jafiz.cache()
     def empty_parens(x: int) -> int:
         return x * 3
 
-    @thunk.cache(directory="results", version="2", ignore=("verbose",))
+    @jafiz.cache(directory="results", version="2", ignore=("verbose",))
     def configured(x: int, *, verbose: bool = False) -> int:
         return x + 1
 
     def plain(x: int) -> int:
         return x - 1
 
-    wrapped = thunk.cache(plain, directory=tmp_path / "wrapped", version="v1")
+    wrapped = jafiz.cache(plain, directory=tmp_path / "wrapped", version="v1")
 
     for fn in (bare, empty_parens, configured, wrapped):
-        assert isinstance(fn, thunk.CachedFunction)
+        assert isinstance(fn, jafiz.CachedFunction)
 
     assert bare.__name__ == "bare"
     assert bare.__doc__ == "Bare docstring."
@@ -62,7 +62,7 @@ def test_decorator_forms_and_metadata(
     assert bare(4) == 8
     assert calls == [4]
     assert bare.path(4).parts[:3] == (
-        ".thunk",
+        ".jafiz",
         f"{bare.__module__}.{bare.__qualname__}",
         "1",
     )
@@ -77,7 +77,7 @@ def test_decorator_forms_and_metadata(
     )
 
     # Reusable configured decorator with a generator passed to ignore.
-    shared = thunk.cache(directory=tmp_path / "shared", ignore=(k for k in ["debug"]))
+    shared = jafiz.cache(directory=tmp_path / "shared", ignore=(k for k in ["debug"]))
 
     @shared
     def first(x: int, debug: bool = False) -> int:
@@ -96,7 +96,7 @@ def test_decorator_forms_and_metadata(
 def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
     seen: list[tuple[Any, ...]] = []
 
-    @thunk.cache(directory=tmp_path, ignore=("workers", "logger"))
+    @jafiz.cache(directory=tmp_path, ignore=("workers", "logger"))
     def compute(
         x: int,
         y: int = 2,
@@ -130,7 +130,7 @@ def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
     # Ignoring variadic parameters works as whole parameters.
     vcalls = 0
 
-    @thunk.cache(directory=tmp_path, ignore=("args", "kwargs"))
+    @jafiz.cache(directory=tmp_path, ignore=("args", "kwargs"))
     def var_ignored(x: int, *args: object, **kwargs: object) -> int:
         nonlocal vcalls
         vcalls += 1
@@ -144,7 +144,7 @@ def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
 def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None:
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def run(x: Any, cfg: Any = None) -> int:
         nonlocal calls
         calls += 1
@@ -168,17 +168,17 @@ def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None
     assert run(arr, Config(1.0, ("a",))) == 6
 
     # Different version misses; different function namespace misses.
-    @thunk.cache(directory=tmp_path, version="2")
+    @jafiz.cache(directory=tmp_path, version="2")
     def run_v2(x: Any, cfg: Any = None) -> int:
         return 99
 
-    same_name_v2 = thunk.cache(run.__wrapped__, directory=tmp_path, version="2")
+    same_name_v2 = jafiz.cache(run.__wrapped__, directory=tmp_path, version="2")
     assert same_name_v2(arr, Config(1.0, ("a",))) == 7
     assert run_v2(arr, Config(1.0, ("a",))) == 99
 
 
 def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> None:
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def tricky(
         self: int,
         directory: str,
@@ -226,7 +226,7 @@ def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> Non
 def test_numpy_scalar_arguments_and_reduction_results(tmp_path: Path) -> None:
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def average(x: np.ndarray, offset: np.float32) -> np.float32:
         nonlocal calls
         calls += 1
@@ -243,7 +243,7 @@ def test_numpy_scalar_arguments_and_reduction_results(tmp_path: Path) -> None:
 def test_none_is_a_valid_cached_result(tmp_path: Path) -> None:
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def side_effect_free(x: int) -> None:
         nonlocal calls
         calls += 1
@@ -257,7 +257,7 @@ def test_none_is_a_valid_cached_result(tmp_path: Path) -> None:
 def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
     calls = 0
 
-    @thunk.cache(directory=tmp_path, ignore=("required_ignored",))
+    @jafiz.cache(directory=tmp_path, ignore=("required_ignored",))
     def f(x: Any, required_ignored: Any) -> Any:
         nonlocal calls
         calls += 1
@@ -275,12 +275,12 @@ def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
 
     # Unsupported inputs fail before executing the body.
     calls = 0
-    with pytest.raises(thunk.ValueTypeError, match=r"x\[0\]:"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x\[0\]:"):
         f([object()], "ok")
     assert calls == 0
 
     # Unsupported output leaves no entry on disk.
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def bad_output(kind: str) -> Any:
         if kind == "obj":
             return object()
@@ -289,7 +289,7 @@ def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
         return [1]
 
     for kind in ("obj", "dc"):
-        with pytest.raises(thunk.ValueTypeError, match="result"):
+        with pytest.raises(jafiz.ValueTypeError, match="result"):
             bad_output(kind)
         assert not bad_output.exists(kind)
         assert not bad_output.path(kind).exists()
@@ -300,7 +300,7 @@ def test_path_exists_refresh_and_clear(
 ) -> None:
     count = 0
 
-    @thunk.cache(directory=tmp_path, version="1")
+    @jafiz.cache(directory=tmp_path, version="1")
     def f(x: int) -> int:
         nonlocal count
         count += 1
@@ -343,10 +343,10 @@ def test_path_exists_refresh_and_clear(
     assert f(2) == 22  # sibling untouched by refresh
 
     # Sibling version, sibling function, unrelated files, subdirs, and symlinks survive clear().
-    f_v2 = thunk.cache(f.__wrapped__, directory=tmp_path, version="2")
+    f_v2 = jafiz.cache(f.__wrapped__, directory=tmp_path, version="2")
     assert f_v2(1) == 14
 
-    @thunk.cache(directory=tmp_path, version="1")
+    @jafiz.cache(directory=tmp_path, version="1")
     def sibling(x: int) -> int:
         return x
 
@@ -386,7 +386,7 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
     victim = outside / ("0" * 64 + ".zip")
     victim.write_text("do not delete")
 
-    @thunk.cache(directory=root, version="1")
+    @jafiz.cache(directory=root, version="1")
     def f(x: int) -> int:
         return x
 
@@ -394,7 +394,7 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
     ver_dir.parent.mkdir(parents=True)
     ver_dir.symlink_to(outside)
 
-    with pytest.raises(thunk.StorageFormatError, match="symbolic link"):
+    with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
         f.clear()
     assert victim.is_file()
 
@@ -403,11 +403,11 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
 def test_cache_refuses_symlinked_directories(
     tmp_path: Path, link_namespace: bool
 ) -> None:
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def f(x: int) -> int:
         return x + 1
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def g(x: int) -> int:
         return x + 2
 
@@ -421,26 +421,26 @@ def test_cache_refuses_symlinked_directories(
         f_dir.symlink_to(g_dir, target_is_directory=True)
 
     for operation in (f, f.refresh, f.exists):
-        with pytest.raises(thunk.StorageFormatError, match="symbolic link"):
+        with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
             operation(1)
     assert g(1) == 3
 
 
 def test_swapping_same_arguments_across_functions_or_versions(tmp_path: Path) -> None:
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def f(x: int) -> int:
         return x + 1
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def g(x: int) -> int:
         return x * 10
 
-    f_v2 = thunk.cache(f.__wrapped__, directory=tmp_path, version="2")
+    f_v2 = jafiz.cache(f.__wrapped__, directory=tmp_path, version="2")
     assert f(2) == 3
     for other in (g, f_v2):
         other(2)
         shutil.copyfile(other.path(2), f.path(2))
-        with pytest.raises(thunk.DigestMismatchError, match="argument_digest"):
+        with pytest.raises(jafiz.DigestMismatchError, match="argument_digest"):
             f(2)
 
 
@@ -448,7 +448,7 @@ def test_swapping_same_arguments_across_functions_or_versions(tmp_path: Path) ->
 def test_entry_symlinks_are_never_followed(tmp_path: Path, dangling: bool) -> None:
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @jafiz.cache(directory=tmp_path)
     def f(x: int) -> int:
         nonlocal calls
         calls += 1
@@ -463,7 +463,7 @@ def test_entry_symlinks_are_never_followed(tmp_path: Path, dangling: bool) -> No
     entry.symlink_to(target)
 
     for operation in (f, f.refresh, f.exists, f.invalidate):
-        with pytest.raises(thunk.StorageFormatError, match="symbolic link"):
+        with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
             operation(1)
     assert calls == 1
     assert entry.is_symlink()
@@ -475,7 +475,7 @@ def test_failures_preserve_existing_entries(
 ) -> None:
     mode = "ok"
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def f(x: int) -> Any:
         if mode == "raise":
             raise RuntimeError("boom")
@@ -487,7 +487,7 @@ def test_failures_preserve_existing_entries(
     path = f.path(1)
     original = path.read_bytes()
 
-    for next_mode, err in [("raise", RuntimeError), ("bad", thunk.ValueTypeError)]:
+    for next_mode, err in [("raise", RuntimeError), ("bad", jafiz.ValueTypeError)]:
         mode = next_mode
         with pytest.raises(err):
             f.refresh(1)
@@ -522,7 +522,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 ) -> None:
     calls = 0
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def f(x: int) -> int:
         nonlocal calls
         calls += 1
@@ -538,26 +538,26 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 
     # Swapped file -> DigestMismatchError.
     shutil.copyfile(p2, p1)
-    with pytest.raises(thunk.DigestMismatchError):
+    with pytest.raises(jafiz.DigestMismatchError):
         f(1)
 
     # Corrupted payload -> DigestMismatchError.
     p1.write_bytes(good1)
     with h5py.File(p1, "r+") as h:
         h["result"].attrs["value"] = "999"
-    with pytest.raises(thunk.DigestMismatchError):
+    with pytest.raises(jafiz.DigestMismatchError):
         f(1)
 
     # Unknown format version -> StorageFormatError.
     p1.write_bytes(good1)
     with h5py.File(p1, "r+") as h:
         h.attrs["format_version"] = 99
-    with pytest.raises(thunk.StorageFormatError):
+    with pytest.raises(jafiz.StorageFormatError):
         f(1)
 
     # Non-HDF5 bytes -> StorageFormatError.
     p1.write_text("garbage")
-    with pytest.raises(thunk.StorageFormatError):
+    with pytest.raises(jafiz.StorageFormatError):
         f(1)
 
     # Directory at entry path -> IsADirectoryError.
@@ -570,7 +570,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
     # Non-regular file (FIFO) -> StorageFormatError.
     if hasattr(os, "mkfifo"):
         os.mkfifo(p1)
-        with pytest.raises(thunk.StorageFormatError, match="regular file"):
+        with pytest.raises(jafiz.StorageFormatError, match="regular file"):
             f(1)
         p1.unlink()
 
@@ -600,7 +600,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 def test_digest_computed_once_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def mutates(x: np.ndarray) -> int:
         x[0] = 99
         return 1
@@ -645,7 +645,7 @@ def test_unresolved_annotations_are_never_evaluated(
         "    return x + y\n"
     )
     exec(compile(source, "<test annotations>", "exec", dont_inherit=True), ns)
-    cached = thunk.cache(ns["f"], directory=tmp_path)
+    cached = jafiz.cache(ns["f"], directory=tmp_path)
     assert cached(3) == 5
     assert cached(3) == 5
 
@@ -671,7 +671,7 @@ def test_decoration_validation_errors(tmp_path: Path) -> None:
         return x
 
     wrapped_async = functools.wraps(async_fn)(lambda x: x)
-    already = thunk.cache(sync_fn, directory=tmp_path)
+    already = jafiz.cache(sync_fn, directory=tmp_path)
 
     for bad_target in [
         123,
@@ -687,10 +687,10 @@ def test_decoration_validation_errors(tmp_path: Path) -> None:
         wrapped_async,
     ]:
         with pytest.raises(TypeError):
-            thunk.cache(bad_target, directory=tmp_path)  # ty: ignore[no-matching-overload]
+            jafiz.cache(bad_target, directory=tmp_path)  # ty: ignore[no-matching-overload]
 
     with pytest.raises(ValueError, match="lambda"):
-        thunk.cache(lambda x: x, directory=tmp_path)
+        jafiz.cache(lambda x: x, directory=tmp_path)
 
     for bad_ver in [
         "",
@@ -705,35 +705,35 @@ def test_decoration_validation_errors(tmp_path: Path) -> None:
         "a:b",
     ]:
         with pytest.raises(ValueError, match="version"):
-            thunk.cache(sync_fn, directory=tmp_path, version=bad_ver)
+            jafiz.cache(sync_fn, directory=tmp_path, version=bad_ver)
 
     for bad_ver_type in [1, True, None]:
         with pytest.raises(TypeError, match="version"):
-            thunk.cache(sync_fn, directory=tmp_path, version=bad_ver_type)  # ty: ignore[no-matching-overload]
+            jafiz.cache(sync_fn, directory=tmp_path, version=bad_ver_type)  # ty: ignore[no-matching-overload]
 
     with pytest.raises(TypeError, match="ignore"):
-        thunk.cache(sync_fn, directory=tmp_path, ignore="x")
+        jafiz.cache(sync_fn, directory=tmp_path, ignore="x")
     with pytest.raises(TypeError, match="ignore"):
-        thunk.cache(sync_fn, directory=tmp_path, ignore=[1])  # ty: ignore[no-matching-overload]
+        jafiz.cache(sync_fn, directory=tmp_path, ignore=[1])  # ty: ignore[no-matching-overload]
     with pytest.raises(ValueError, match="missing"):
-        thunk.cache(sync_fn, directory=tmp_path, ignore=("missing",))
+        jafiz.cache(sync_fn, directory=tmp_path, ignore=("missing",))
 
     for bad_dir in ["", "bad\x00dir"]:
         with pytest.raises(ValueError, match="directory"):
-            thunk.cache(sync_fn, directory=bad_dir)
+            jafiz.cache(sync_fn, directory=bad_dir)
     with pytest.raises(TypeError, match="directory"):
-        thunk.cache(sync_fn, directory=123)  # ty: ignore[no-matching-overload]
+        jafiz.cache(sync_fn, directory=123)  # ty: ignore[no-matching-overload]
 
     def tampered(x: int) -> int:
         return x
 
     tampered.__qualname__ = "../escape"
     with pytest.raises(ValueError, match="__qualname__"):
-        thunk.cache(tampered, directory=tmp_path)
+        jafiz.cache(tampered, directory=tmp_path)
 
     def tampered_mod(x: int) -> int:
         return x
 
     tampered_mod.__module__ = "../escape"
     with pytest.raises(ValueError, match="__module__"):
-        thunk.cache(tampered_mod, directory=tmp_path)
+        jafiz.cache(tampered_mod, directory=tmp_path)

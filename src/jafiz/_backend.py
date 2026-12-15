@@ -20,13 +20,13 @@ class Backend(Protocol):
         ...
 
     def write_entry(self, path: Path, result: Any, argument_digest: str, /) -> None:
-        """Write and close the supplied temporary file. Thunk publishes it."""
+        """Write and close the supplied temporary file. Jafiz publishes it."""
         ...
 
     def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
         """Restore and verify a result.
 
-        Raise CacheFileNotFoundError only when the entry file is missing. Thunk
+        Raise CacheFileNotFoundError only when the entry file is missing. Jafiz
         treats that as a cache miss, and propagates every other exception.
         """
         ...
@@ -45,7 +45,7 @@ class HDF5Backend:
             if exc.name != "h5py":
                 raise
             raise ImportError(
-                "HDF5Backend requires h5py. Install 'thunk[hdf5]'."
+                "HDF5Backend requires h5py. Install 'jafiz[hdf5]'."
             ) from exc
 
         self._storage = _storage

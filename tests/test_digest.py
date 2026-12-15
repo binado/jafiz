@@ -6,9 +6,9 @@ from typing import Any
 import numpy as np
 import pytest
 
-import thunk
-from thunk._digest import digest_arguments, digest_value
-from thunk._values import validate_result
+import jafiz
+from jafiz._digest import digest_arguments, digest_value
+from jafiz._values import validate_result
 
 
 @dataclass
@@ -170,11 +170,11 @@ def test_dataclass_inputs_and_derived_fields() -> None:
     assert digest_value(WithDerived(3, scale=2), allow_dataclass=True) == digest_value(
         a, allow_dataclass=True
     )
-    with pytest.raises(thunk.ValueTypeError, match=r"x\.missing:.*unset"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x\.missing:.*unset"):
         digest_arguments({"x": UnsetField(1)})
-    with pytest.raises(thunk.ValueTypeError, match=r"result:.*dataclass"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"result:.*dataclass"):
         digest_value(MirrorA(1), allow_dataclass=False)
-    with pytest.raises(thunk.ValueTypeError, match=r"x:.*unsupported value type type"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x:.*unsupported value type type"):
         digest_arguments({"x": MirrorA})
 
 
@@ -184,7 +184,7 @@ def test_shared_dag_references_allowed_and_cycles_rejected() -> None:
 
     cycle_list: list[Any] = []
     cycle_list.append({"again": cycle_list})
-    with pytest.raises(thunk.ValueTypeError, match=r"x\[0\]\['again'\]:.*cycle"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x\[0\]\['again'\]:.*cycle"):
         digest_arguments({"x": cycle_list})
 
     @dataclass
@@ -193,7 +193,7 @@ def test_shared_dag_references_allowed_and_cycles_rejected() -> None:
 
     n = Node()
     n.next = n
-    with pytest.raises(thunk.ValueTypeError, match=r"x\.next:.*cycle"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x\.next:.*cycle"):
         digest_arguments({"x": n})
 
 
@@ -217,23 +217,23 @@ def test_shared_dag_references_allowed_and_cycles_rejected() -> None:
     ],
 )
 def test_unsupported_values_rejected_with_path(bad: Any) -> None:
-    with pytest.raises(thunk.ValueTypeError, match=r"x"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x"):
         digest_arguments({"x": bad})
-    with pytest.raises(thunk.ValueTypeError, match=r"result"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"result"):
         validate_result(bad)
 
 
 def test_nested_error_path_and_validate_result() -> None:
     nested = Outer(Inner(np.zeros(2), ["a", object()]))  # ty: ignore[invalid-argument-type]
-    with pytest.raises(thunk.ValueTypeError, match=r"x\.inner\.tags\[1\]"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"x\.inner\.tags\[1\]"):
         digest_arguments({"x": nested})
 
     validate_result({"ok": [1, (None, True, 2.5, "s"), np.zeros(2)]})
-    with pytest.raises(thunk.ValueTypeError, match=r"result\['bad'\]\[0\]:.*dataclass"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"result\['bad'\]\[0\]:.*dataclass"):
         validate_result({"bad": [MirrorA(1)]})
-    with pytest.raises(thunk.ValueTypeError, match=r"result\['bad'\]:.*unsupported"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"result\['bad'\]:.*unsupported"):
         validate_result({"bad": object()})
     cyclic: dict[str, Any] = {}
     cyclic["self"] = cyclic
-    with pytest.raises(thunk.ValueTypeError, match=r"result\['self'\]:.*cycle"):
+    with pytest.raises(jafiz.ValueTypeError, match=r"result\['self'\]:.*cycle"):
         validate_result(cyclic)

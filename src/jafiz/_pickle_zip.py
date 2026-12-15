@@ -13,6 +13,7 @@ from ._errors import (
     ValueTypeError,
 )
 
+# Keep the on-disk format readable across the package rename.
 _COMMENT_PREFIX = b"thunk-pickle-zip-v1:"
 _RESULT_MEMBER = "result.pkl"
 

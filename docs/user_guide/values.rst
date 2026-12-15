@@ -1,15 +1,15 @@
 Supported values and hashing
 ============================
 
-``thunk`` hashes runtime arguments without evaluating type annotations.
+``jafiz`` hashes runtime arguments without evaluating type annotations.
 The output rules here describe the optional HDF5 backend.
-:class:`thunk.PickleZipBackend` accepts picklable results and uses the
+:class:`jafiz.PickleZipBackend` accepts picklable results and uses the
 same argument hashing rules.
 
 Argument binding and equivalence
 --------------------------------
 
-On every call, ``thunk`` binds ``(*args, **kwargs)`` once with
+On every call, ``jafiz`` binds ``(*args, **kwargs)`` once with
 ``inspect.signature(f).bind(*args, **kwargs)`` and applies defaults with
 ``bound.apply_defaults()``. Any parameter listed in ``ignore`` is removed from
 the bound mapping. The length-framed SHA-256 digest covers the function
@@ -19,7 +19,7 @@ As a result, equivalent calls share a single cache entry:
 
 .. code-block:: python
 
-   @thunk.cache
+   @jafiz.cache
    def power_law(x: float, exponent: float = 2.0) -> float:
        return x**exponent
 
@@ -57,7 +57,7 @@ Supported runtime values
      - Yes (indexed HDF5 children allow arbitrary string keys)
    * - Dataclass instances
      - Yes (module, qualname, and fields)
-     - Unsupported (:exc:`~thunk.ValueTypeError`)
+     - Unsupported (:exc:`~jafiz.ValueTypeError`)
    * - NumPy numeric and boolean scalars (``biufc``)
      - Yes (distinct from Python scalars and zero-dimensional arrays)
      - Yes (scalar dtype preserved)
@@ -65,7 +65,7 @@ Supported runtime values
      - Yes (layout and endianness normalized)
      - Yes
    * - JAX arrays and typed PRNG keys
-     - Yes (optional ``thunk[jax]``)
+     - Yes (optional ``jafiz[jax]``)
      - Yes
 
 Strict type rules
@@ -80,13 +80,13 @@ never alias each other:
   dictionary insertion order is part of both the hash and the stored order.
 - **No subclass coercion.** Subclasses of built-ins or arrays—such as
   ``enum.IntEnum`` or ``numpy.ma.MaskedArray``—are rejected with
-  :exc:`~thunk.ValueTypeError`.
+  :exc:`~jafiz.ValueTypeError`.
 - **Floating-point edge cases.** ``0.0`` and ``-0.0`` have distinct hashes and
   preserve their sign on round-trip. All Python ``float`` NaN bit patterns (including
   ``float("-nan")``) canonicalize to a single hash value and restore as
   ``float`` ``NaN``. ``math.inf`` and ``-math.inf`` round-trip cleanly.
 - **Strings.** Python ``str`` values and dictionary keys must be valid UTF-8;
-  lone surrogates (such as ``"\ud800"``) raise :exc:`~thunk.ValueTypeError`.
+  lone surrogates (such as ``"\ud800"``) raise :exc:`~jafiz.ValueTypeError`.
   Arbitrary valid UTF-8 strings—including ``""``, ``"a/b"``, ``"."``, ``".."``,
   newlines, and NUL bytes—are supported as dictionary keys.
 
@@ -99,10 +99,10 @@ example, this function returns an ``np.float32`` both on a miss and on a hit.
 .. code-block:: python
 
    import numpy as np
-   import thunk
+   import jafiz
 
 
-   @thunk.cache
+   @jafiz.cache
    def average(x):
        return x.mean()
 
@@ -115,7 +115,7 @@ Boolean, signed and unsigned integer, floating-point, and complex NumPy
 scalars are supported as inputs and outputs. The keys for ``1.0``,
 ``np.float64(1)``, ``np.float32(1)``, and ``np.array(1.0)`` are all distinct.
 
-``thunk`` supports exact ``numpy.ndarray`` values with dtype kinds in
+``jafiz`` supports exact ``numpy.ndarray`` values with dtype kinds in
 ``biufcUS``:
 
 - booleans (``b``),
@@ -126,9 +126,9 @@ scalars are supported as inputs and outputs. The keys for ``1.0``,
 - fixed-width byte strings (``S``).
 
 Unsupported dtypes—such as ``object``, ``datetime64``, ``timedelta64``, or
-structured/void dtypes—raise :exc:`~thunk.ValueTypeError`.
+structured/void dtypes—raise :exc:`~jafiz.ValueTypeError`.
 
-When hashing NumPy arrays, ``thunk`` normalizes memory layout (C-contiguous,
+When hashing NumPy arrays, ``jafiz`` normalizes memory layout (C-contiguous,
 Fortran-contiguous, and strided views) and byte order (little- vs big-endian)
 into a canonical little-endian C-order byte stream tagged with dtype and shape:
 
@@ -152,7 +152,7 @@ dataclasses and ``init=False`` derived fields computed in ``__post_init__``):
 
    from dataclasses import dataclass
    import numpy as np
-   import thunk
+   import jafiz
 
 
    @dataclass(frozen=True)
@@ -161,7 +161,7 @@ dataclasses and ``init=False`` derived fields computed in ``__post_init__``):
        bounds: tuple[float, float]
 
 
-   @thunk.cache
+   @jafiz.cache
    def histogram(samples: np.ndarray, cfg: GridConfig) -> tuple[np.ndarray, np.ndarray]:
        return np.histogram(samples, bins=cfg.bins, range=cfg.bounds)
 
@@ -170,13 +170,13 @@ and each field's name and value in ``dataclasses.fields(...)`` order:
 
 - Two distinct dataclass types with identical field names and values produce
   different digests.
-- Unset ``init=False`` fields raise :exc:`~thunk.ValueTypeError` with the
+- Unset ``init=False`` fields raise :exc:`~jafiz.ValueTypeError` with the
   offending field path (for example ``cfg.derived: unset dataclass field``).
 - Passing a dataclass *class* itself (rather than an instance) raises
-  :exc:`~thunk.ValueTypeError`.
+  :exc:`~jafiz.ValueTypeError`.
 - The default PickleZip backend accepts picklable dataclass results. Keep
   the class importable under the same name. HDF5 rejects dataclass results
-  with :exc:`~thunk.ValueTypeError`.
+  with :exc:`~jafiz.ValueTypeError`.
 
 Container framing, DAGs, and cycles
 -----------------------------------
@@ -189,4 +189,4 @@ collisions such as ``[[1, 2], [3]]`` vs ``[[1], [2, 3]]`` or ``{"ab": "c"}`` vs
 Shared non-cyclic references (a DAG, such as ``[shared, shared]``) are hashed
 by value and match structurally identical copies (``[[1, 2], [1, 2]]``).
 Reference cycles in lists, tuples, dictionaries, or dataclasses are detected
-and rejected with :exc:`~thunk.ValueTypeError` naming the cyclic path.
+and rejected with :exc:`~jafiz.ValueTypeError` naming the cyclic path.

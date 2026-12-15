@@ -7,10 +7,10 @@ import h5py
 import numpy as np
 import pytest
 
-import thunk
-from thunk import _atomic
-from thunk._digest import digest_arguments
-from thunk._storage import FORMAT_VERSION, read_entry, write_entry
+import jafiz
+from jafiz import _atomic
+from jafiz._digest import digest_arguments
+from jafiz._storage import FORMAT_VERSION, read_entry, write_entry
 
 
 def same(a: Any, b: Any) -> None:
@@ -220,17 +220,17 @@ def test_malformed_entries_rejected(tmp_path: Path, value: Any, tamper: Any) -> 
     key = digest_arguments({"x": 1})
     write_entry(path, value, key)
     _tamper(path, tamper)
-    with pytest.raises(thunk.StorageFormatError):
+    with pytest.raises(jafiz.StorageFormatError):
         read_entry(path, key)
 
 
 def test_old_v02_file_rejected_as_storage_format_error(tmp_path: Path) -> None:
     path = tmp_path / "legacy.h5"
     with h5py.File(path, "w") as f:
-        f.attrs["thunk_format"] = "output"
+        f.attrs["jafiz_format"] = "output"
         f.attrs["storage_version"] = 2
         f.attrs["fingerprints"] = "{}"
-    with pytest.raises(thunk.StorageFormatError, match="format_version"):
+    with pytest.raises(jafiz.StorageFormatError, match="format_version"):
         read_entry(path, digest_arguments({}))
 
 
@@ -241,7 +241,7 @@ def test_soft_link_rejected(tmp_path: Path) -> None:
     with h5py.File(path, "r+") as f:
         del f["result/0"]
         f["result/0"] = h5py.SoftLink("/result")
-    with pytest.raises(thunk.StorageFormatError, match="hard link"):
+    with pytest.raises(jafiz.StorageFormatError, match="hard link"):
         read_entry(path, key)
 
 
@@ -251,12 +251,12 @@ def test_swapped_and_corrupted_entries_raise_digest_mismatch(tmp_path: Path) -> 
     key_b = digest_arguments({"x": 2})
     write_entry(path, np.array([10, 20]), key_a)
 
-    with pytest.raises(thunk.DigestMismatchError, match="argument_digest"):
+    with pytest.raises(jafiz.DigestMismatchError, match="argument_digest"):
         read_entry(path, key_b)
 
     with h5py.File(path, "r+") as f:
         f["result"][0] = 99
-    with pytest.raises(thunk.DigestMismatchError, match="result_digest"):
+    with pytest.raises(jafiz.DigestMismatchError, match="result_digest"):
         read_entry(path, key_a)
 
 
@@ -270,7 +270,7 @@ def test_numpy_scalar_marker_is_verified(tmp_path: Path) -> None:
         assert scalar.shape == ()
         assert scalar.attrs["numpy_scalar_dtype"] == "f"
         del scalar.attrs["numpy_scalar_dtype"]
-    with pytest.raises(thunk.DigestMismatchError, match="result_digest"):
+    with pytest.raises(jafiz.DigestMismatchError, match="result_digest"):
         read_entry(path, key)
 
 
@@ -279,10 +279,10 @@ def test_not_hdf5_and_atomic_write_behavior(
 ) -> None:
     bad = tmp_path / "bad.h5"
     bad.write_text("not hdf5")
-    with pytest.raises(thunk.StorageFormatError):
+    with pytest.raises(jafiz.StorageFormatError):
         read_entry(bad, digest_arguments({}))
 
-    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
+    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
     def compute() -> int:
         return 1
 

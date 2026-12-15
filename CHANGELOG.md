@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Choose result storage with `@thunk.cache(backend=...)` and implement
+- Choose result storage with `@jafiz.cache(backend=...)` and implement
   custom single-file formats with the `Backend` protocol. `Backend`,
   `HDF5Backend` and `PickleZipBackend` are exported.
 - `CacheFileNotFoundError` signals a missing entry file from `read_entry`.
@@ -18,13 +18,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking change** — Rename the distribution and import from `thunk` to
+  `jafiz`, and `ThunkError` to `JafizError`. The default cache directory is
+  now `.jafiz`. Pass `directory=".thunk"` to reuse the old location.
 - **Breaking change** — `PickleZipBackend` is now the default. Use trusted
   cache directories because loading pickle can execute code. Existing `.h5`
-  files are ignored unless you install `thunk[hdf5]` and select
-  `backend=thunk.HDF5Backend()`. There is no automatic migration, and
+  files are ignored unless you install `jafiz[hdf5]` and select
+  `backend=jafiz.HDF5Backend()`. There is no automatic migration, and
   `cache_info()` and `clear()` do not see old `.h5` files.
 - **Breaking change** — `h5py` is no longer a base dependency. Install
-  `thunk[hdf5]` to use `HDF5Backend`.
+  `jafiz[hdf5]` to use `HDF5Backend`.
 - Invalid `backend` arguments, such as a class instead of an instance, raise
   `TypeError` when the decorator is applied.
 
@@ -134,8 +137,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ThunkError` exception hierarchy.
 - Typed package (`py.typed`) for Python 3.12 to 3.14.
 
-[Unreleased]: https://github.com/binado/thunk/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/binado/thunk/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/binado/thunk/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/binado/thunk/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/binado/thunk/releases/tag/v0.1.0
+[Unreleased]: https://github.com/binado/jafiz/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/binado/jafiz/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/binado/jafiz/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/binado/jafiz/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/binado/jafiz/releases/tag/v0.1.0

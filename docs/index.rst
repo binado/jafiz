@@ -1,8 +1,8 @@
-thunk
+jafiz
 =====
 
-``thunk`` provides persistent disk memoization for scientific Python functions.
-Decorate a deterministic function with :func:`thunk.cache` to hash bound
+``jafiz`` provides persistent disk memoization for scientific Python functions.
+Decorate a deterministic function with :func:`jafiz.cache` to hash bound
 runtime arguments with length-framed SHA-256. By default, each result is stored
 in ``<directory>/<module>.<qualname>/<version>/<digest>.zip``.
 
@@ -13,10 +13,10 @@ them:
 .. code-block:: python
 
    import numpy as np
-   import thunk
+   import jafiz
 
 
-   @thunk.cache
+   @jafiz.cache
    def mean_spectrum(signal, *, window=1024):
        frames = signal.reshape(-1, window)
        power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -26,7 +26,7 @@ them:
    signal = np.random.default_rng(42).normal(size=2**20)
    frequency, power = mean_spectrum(signal)
 
-``thunk`` inspects runtime values rather than type annotations and keeps
+``jafiz`` inspects runtime values rather than type annotations and keeps
 NumPy-only workflows free of JAX imports. Optional JAX support persists
 ``jax.Array`` values and typed PRNG keys.
 
@@ -34,7 +34,7 @@ NumPy-only workflows free of JAX imports. Optional JAX support persists
 
    Use a trusted cache directory. The default PickleZip backend loads Python
    pickles, which can execute code. For HDF5 storage or existing ``.h5``
-   entries, install ``thunk[hdf5]`` and select :class:`thunk.HDF5Backend`.
+   entries, install ``jafiz[hdf5]`` and select :class:`jafiz.HDF5Backend`.
    See :doc:`user_guide/storage`.
 
 .. note::
@@ -48,7 +48,7 @@ NumPy-only workflows free of JAX imports. Optional JAX support persists
 Where to start
 --------------
 
-- :doc:`getting_started/index`: install ``thunk`` and run your first cached
+- :doc:`getting_started/index`: install ``jafiz`` and run your first cached
   computation.
 - :doc:`user_guide/index`: learn how caching, value hashing, storage backends,
   optional JAX integration, error handling, and migration from 0.2.x work.
