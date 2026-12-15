@@ -5,7 +5,12 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZIP_STORED, BadZipFile, ZipFile
 
-from ._errors import DigestMismatchError, StorageFormatError, ValueTypeError
+from ._errors import (
+    CacheFileNotFoundError,
+    DigestMismatchError,
+    StorageFormatError,
+    ValueTypeError,
+)
 
 _COMMENT_PREFIX = b"thunk-pickle-zip-v1:"
 _RESULT_MEMBER = "result.pkl"
@@ -35,6 +40,8 @@ class PickleZipBackend:
     def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
         try:
             archive = ZipFile(path)
+        except FileNotFoundError as exc:
+            raise CacheFileNotFoundError(f"{path}: no cache entry file") from exc
         except BadZipFile as exc:
             raise StorageFormatError(f"{path}: unreadable pickle ZIP entry") from exc
 

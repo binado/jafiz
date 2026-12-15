@@ -6,6 +6,7 @@ from ._backend import Backend, HDF5Backend
 from ._cache import CachedFunction, cache
 from ._entries import CacheInfo
 from ._errors import (
+    CacheFileNotFoundError,
     DigestMismatchError,
     StorageFormatError,
     ThunkError,
@@ -17,6 +18,7 @@ __version__ = version("thunk")
 
 __all__ = [
     "Backend",
+    "CacheFileNotFoundError",
     "CachedFunction",
     "CacheInfo",
     "DigestMismatchError",

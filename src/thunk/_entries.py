@@ -10,7 +10,7 @@ from typing import Any
 from . import _digest
 from ._atomic import atomic_write
 from ._backend import Backend
-from ._errors import StorageFormatError
+from ._errors import CacheFileNotFoundError, StorageFormatError
 
 __all__ = ["CacheNamespace", "CacheEntry", "CacheInfo"]
 
@@ -42,7 +42,18 @@ class CacheNamespace:
     suffix: str = field(init=False)
 
     def __post_init__(self) -> None:
-        suffix = self.backend.suffix
+        backend = self.backend
+        if isinstance(backend, type) or not all(
+            callable(getattr(backend, name, None))
+            for name in ("validate_result", "write_entry", "read_entry")
+        ):
+            raise TypeError(
+                "backend must be an instance implementing thunk.Backend, "
+                f"got {backend!r}"
+            )
+        suffix = backend.suffix
+        if not isinstance(suffix, str):
+            raise TypeError(f"backend suffix must be a str, got {suffix!r}")
         if not re.fullmatch(r"\.[A-Za-z0-9][A-Za-z0-9._-]*", suffix):
             raise ValueError(f"invalid backend suffix: {suffix!r}")
         object.__setattr__(self, "suffix", suffix)
@@ -140,7 +151,7 @@ class CacheEntry:
         if self.check():
             try:
                 return True, self.namespace.backend.read_entry(self.path, self.digest)
-            except FileNotFoundError:
+            except CacheFileNotFoundError:
                 pass
         return False, None
 

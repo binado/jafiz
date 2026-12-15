@@ -24,7 +24,11 @@ class Backend(Protocol):
         ...
 
     def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
-        """Restore and verify a result. Reserve FileNotFoundError for missing entries."""
+        """Restore and verify a result.
+
+        Raise CacheFileNotFoundError only when the entry file is missing. Thunk
+        treats that as a cache miss, and propagates every other exception.
+        """
         ...
 
 

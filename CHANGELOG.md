@@ -9,14 +9,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Choose result storage with `@thunk.cache(backend=...)` and implement
-  custom single-file formats with the `Backend` protocol.
+  custom single-file formats with the `Backend` protocol. `Backend`,
+  `HDF5Backend` and `PickleZipBackend` are exported.
+- `CacheFileNotFoundError` signals a missing entry file from `read_entry`.
+  Only it counts as a cache miss. Other `FileNotFoundError` exceptions raised
+  while restoring a result now propagate.
+- Dataclass and named-tuple results are cacheable with the default backend.
 
 ### Changed
 
 - **Breaking change** — `PickleZipBackend` is now the default. Use trusted
   cache directories because loading pickle can execute code. Existing `.h5`
   files are ignored unless you install `thunk[hdf5]` and select
-  `backend=thunk.HDF5Backend()`. There is no automatic migration.
+  `backend=thunk.HDF5Backend()`. There is no automatic migration, and
+  `cache_info()` and `clear()` do not see old `.h5` files.
+- **Breaking change** — `h5py` is no longer a base dependency. Install
+  `thunk[hdf5]` to use `HDF5Backend`.
+- Invalid `backend` arguments, such as a class instead of an instance, raise
+  `TypeError` when the decorator is applied.
 
 ## [0.3.0] - 2026-12-13
 

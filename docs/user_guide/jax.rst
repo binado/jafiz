@@ -127,11 +127,13 @@ Host transfer and device placement
 - **Inputs:** Computing the argument digest synchronizes JAX inputs to the host
   (via ``jax.device_get``) on every call, including cache hits, so argument
   changes are always observed.
-- **Outputs on a miss:** Result validation runs before touching disk without
+- **Outputs on a miss (HDF5):** Result validation runs before touching disk without
   copying arrays or transferring devices. During storage, each JAX output is
   transferred once to the host to write the HDF5 dataset and compute
   ``result_digest`` simultaneously.
-- **Outputs on a hit:** ``thunk`` reads the dataset onto the host, verifies
+- **Outputs on a hit (HDF5):** ``thunk`` reads the dataset onto the host, verifies
   ``result_digest`` without any ``jax.device_get`` round-trip, and places
   restored arrays onto JAX's default device via ``jax.device_put``. Sharding
   layouts are not persisted or restored.
+- **PickleZip:** JAX's own pickling handles outputs. ``thunk`` does not
+  validate them first, transfer them itself, or compute ``result_digest``.

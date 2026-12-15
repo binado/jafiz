@@ -12,7 +12,13 @@ import numpy as np
 
 from . import _jax
 from ._digest import Hasher
-from ._errors import DigestMismatchError, StorageFormatError, ThunkError, ValueTypeError
+from ._errors import (
+    CacheFileNotFoundError,
+    DigestMismatchError,
+    StorageFormatError,
+    ThunkError,
+    ValueTypeError,
+)
 from ._values import is_numpy_scalar, numpy_scalar_dtype
 
 __all__ = ["read_entry", "write_entry"]
@@ -395,7 +401,9 @@ def read_entry(path: Path, expected_argument_digest: str) -> Any:
     """Read, validate, and verify a cached HDF5 entry."""
     try:
         file = h5py.File(path, "r")
-    except (FileNotFoundError, IsADirectoryError, PermissionError):
+    except FileNotFoundError as exc:
+        raise CacheFileNotFoundError(f"{path}: no cache entry file") from exc
+    except (IsADirectoryError, PermissionError):
         raise
     except OSError as exc:
         raise StorageFormatError(f"{path}: not a readable HDF5 file: {exc}") from exc

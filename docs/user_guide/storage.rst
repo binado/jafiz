@@ -56,7 +56,12 @@ share the same files.
 The backend can validate results before directory creation. Its writer receives
 an existing temporary file with a ``.tmp`` suffix. Write to that exact path
 and close it before returning. The reader should check the argument digest
-and payload integrity on every hit. Only use backends whose loading behavior
+and payload integrity on every hit. It must raise
+:exc:`~thunk.CacheFileNotFoundError` only when the entry file is missing, which
+``thunk`` treats as a cache miss. Any other exception, including a plain
+``FileNotFoundError``, propagates. Pass an instance rather than the class. A
+backend lacking ``validate_result``, ``write_entry``, ``read_entry`` or a string
+``suffix`` raises ``TypeError`` when the decorator is applied. Only use backends whose loading behavior
 you trust.
 
 Directory layout

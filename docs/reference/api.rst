@@ -33,3 +33,5 @@ Exceptions
 .. autoexception:: thunk.StorageFormatError
 
 .. autoexception:: thunk.DigestMismatchError
+
+.. autoexception:: thunk.CacheFileNotFoundError

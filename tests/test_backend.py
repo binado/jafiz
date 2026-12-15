@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,3 +44,65 @@ def test_unsafe_backend_suffix(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="backend suffix"):
         thunk.cache(compute, directory=tmp_path, backend=UnsafeFormat())
+
+
+def _compute() -> None:
+    pass
+
+
+@pytest.mark.parametrize(
+    "backend", [thunk.PickleZipBackend, None, "zip", object()], ids=repr
+)
+def test_invalid_backend_raises_at_decoration(tmp_path: Path, backend: Any) -> None:
+    with pytest.raises(TypeError, match="backend must be an instance"):
+        thunk.cache(_compute, directory=tmp_path, backend=backend)
+
+
+def test_non_string_backend_suffix_raises_at_decoration(tmp_path: Path) -> None:
+    class BadSuffix:
+        suffix: Any = 3
+
+        def validate_result(self, result: Any, /) -> None: ...
+        def write_entry(self, path: Path, result: Any, digest: str, /) -> None: ...
+        def read_entry(self, path: Path, digest: str, /) -> Any: ...
+
+    with pytest.raises(TypeError, match="suffix must be a str"):
+        thunk.cache(_compute, directory=tmp_path, backend=BadSuffix())
+
+
+def test_entry_deleted_before_read_is_a_miss(tmp_path: Path) -> None:
+    calls = 0
+
+    class DeletedBeforeRead(thunk.PickleZipBackend):
+        def read_entry(self, path: Path, expected_argument_digest: str, /) -> object:
+            path.unlink()
+            return super().read_entry(path, expected_argument_digest)
+
+    @thunk.cache(directory=tmp_path, backend=DeletedBeforeRead())
+    def compute() -> int:
+        nonlocal calls
+        calls += 1
+        return calls
+
+    assert compute() == 1
+    assert compute() == 2
+
+
+def test_other_file_not_found_from_backend_is_not_a_miss(tmp_path: Path) -> None:
+    calls = 0
+
+    class SidecarMissing(thunk.PickleZipBackend):
+        def read_entry(self, path: Path, expected_argument_digest: str, /) -> object:
+            raise FileNotFoundError("sidecar")
+
+    @thunk.cache(directory=tmp_path, backend=SidecarMissing())
+    def compute() -> int:
+        nonlocal calls
+        calls += 1
+        return calls
+
+    compute()
+    with pytest.raises(FileNotFoundError, match="sidecar") as error:
+        compute()
+    assert not isinstance(error.value, thunk.CacheFileNotFoundError)
+    assert calls == 1
