@@ -101,7 +101,7 @@ names (not lambdas, generators, async functions, classes, bound methods, or
 
 ## Cache layout and invalidation
 
-Entries are stored under:
+By default, entries are stored under
 
 ```text
 <directory>/<module>.<qualname>/<version>/<call-sha256>.h5
@@ -125,7 +125,43 @@ Entries are stored under:
 - **Git.** Add `.thunk/` to `.gitignore` so local caches stay out of version
   control.
 
+## Storage backends
+
+Pass a backend instance to `@thunk.cache(backend=...)`. The default is
+`thunk.HDF5Backend()`. Implement [`thunk.Backend`](src/thunk/_backend.py)
+to choose the result types, file suffix, and how to write and verify each
+entry. Thunk handles argument hashing, paths, and atomic replacement.
+Use a distinct suffix for each format so `clear()` and `cache_info()`
+operate on just that format.
+
+The [pickle + NPY prototype](examples/pickle_npy.py) is a source-tree example.
+It restores importable dataclasses and named tuples and stores plain NumPy
+arrays separately inside the same ZIP file. **Use only with trusted caches.**
+Loading a pickle can execute arbitrary code. The prototype checks the argument
+digest and uses ZIP checksums for corruption detection.
+
+```python
+from dataclasses import dataclass
+
+import numpy as np
+import thunk
+from examples.pickle_npy import PickleNpyBackend
+
+
+@dataclass
+class Summary:
+    mean: float
+    samples: np.ndarray
+
+
+@thunk.cache(backend=PickleNpyBackend())
+def summarize(x: np.ndarray) -> Summary:
+    return Summary(float(x.mean()), x)
+```
+
 ## Supported values, hashing, and storage costs
+
+The output column and storage guarantees below describe the default HDF5 backend.
 
 Arguments are bound once via `inspect.signature(f)` (without evaluating
 annotations or inspecting the body). The SHA-256 digest covers the function
@@ -157,7 +193,7 @@ supported.
   files, unknown format versions (`StorageFormatError`), swapped or tampered
   entries (`DigestMismatchError`), and permission errors propagate without
   silent recomputation. Calls, `refresh()`, `exists()`, and `invalidate()` reject
-  symbolic links at the namespace, version, or entry path. `thunk` never uses
+  symbolic links at the namespace, version, or entry path. The default backend never uses
   `pickle`, imports classes from disk, or consults annotations.
 
 ## JAX arrays and random keys
