@@ -74,7 +74,7 @@ def test_pickle_zip_rejects_entry_for_another_digest(tmp_path: Path) -> None:
     compute(1)
     compute.path(1).replace(compute.path(2))
 
-    with pytest.raises(DigestMismatchError, match="argument digest mismatch"):
+    with pytest.raises(DigestMismatchError, match="argument_digest mismatch"):
         compute(2)
 
 

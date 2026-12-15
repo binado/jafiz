@@ -2,7 +2,7 @@ Supported values and hashing
 ============================
 
 ``thunk`` hashes runtime arguments without evaluating type annotations.
-The output rules here describe the default HDF5 backend.
+The output rules here describe the optional HDF5 backend.
 :class:`thunk.PickleZipBackend` accepts picklable results and uses the
 same argument hashing rules.
 
@@ -42,7 +42,7 @@ Supported runtime values
 
    * - Runtime value
      - Input hashing
-     - Output storage
+     - HDF5 output storage
    * - ``None``
      - Yes
      - Yes (``None`` is a valid cached result)
@@ -174,9 +174,9 @@ and each field's name and value in ``dataclasses.fields(...)`` order:
   offending field path (for example ``cfg.derived: unset dataclass field``).
 - Passing a dataclass *class* itself (rather than an instance) raises
   :exc:`~thunk.ValueTypeError`.
-- Returning a dataclass instance as an output is currently unsupported and
-  raises :exc:`~thunk.ValueTypeError` without creating or overwriting a cache
-  entry. Return plain tuples, lists, dictionaries, scalars, or arrays instead.
+- The default PickleZip backend accepts picklable dataclass results. Keep
+  the class importable under the same name. HDF5 rejects dataclass results
+  with :exc:`~thunk.ValueTypeError`.
 
 Container framing, DAGs, and cycles
 -----------------------------------

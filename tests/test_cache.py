@@ -280,7 +280,7 @@ def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
     assert calls == 0
 
     # Unsupported output leaves no entry on disk.
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def bad_output(kind: str) -> Any:
         if kind == "obj":
             return object()
@@ -354,12 +354,12 @@ def test_path_exists_refresh_and_clear(
 
     ver_dir = p1.parent
     unrelated_txt = ver_dir / "notes.txt"
-    unrelated_h5 = ver_dir / "custom.h5"
+    unrelated_zip = ver_dir / "custom.zip"
     subdir = ver_dir / "subdir"
-    outside = tmp_path / "outside.h5"
-    symlink_entry = ver_dir / ("f" * 64 + ".h5")
+    outside = tmp_path / "outside.zip"
+    symlink_entry = ver_dir / ("f" * 64 + ".zip")
     unrelated_txt.write_text("keep")
-    unrelated_h5.write_text("keep")
+    unrelated_zip.write_text("keep")
     subdir.mkdir()
     outside.write_text("outside")
     symlink_entry.symlink_to(outside)
@@ -368,7 +368,7 @@ def test_path_exists_refresh_and_clear(
     assert not f.exists(1)
     assert not f.exists(2)
     assert unrelated_txt.is_file()
-    assert unrelated_h5.is_file()
+    assert unrelated_zip.is_file()
     assert subdir.is_dir()
     assert symlink_entry.is_symlink()
     assert outside.is_file()
@@ -383,7 +383,7 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
     root = tmp_path / "cache"
     outside = tmp_path / "outside"
     outside.mkdir()
-    victim = outside / ("0" * 64 + ".h5")
+    victim = outside / ("0" * 64 + ".zip")
     victim.write_text("do not delete")
 
     @thunk.cache(directory=root, version="1")
@@ -455,7 +455,7 @@ def test_entry_symlinks_are_never_followed(tmp_path: Path, dangling: bool) -> No
         return x
 
     entry = f.path(1)
-    target = tmp_path / "target.h5"
+    target = tmp_path / "target.zip"
     f(1)
     entry.rename(target)
     if dangling:
@@ -475,7 +475,7 @@ def test_failures_preserve_existing_entries(
 ) -> None:
     mode = "ok"
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def f(x: int) -> Any:
         if mode == "raise":
             raise RuntimeError("boom")
@@ -522,7 +522,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 ) -> None:
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def f(x: int) -> int:
         nonlocal calls
         calls += 1
@@ -600,7 +600,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 def test_digest_computed_once_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def mutates(x: np.ndarray) -> int:
         x[0] = 99
         return 1

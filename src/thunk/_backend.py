@@ -3,7 +3,8 @@
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import _storage, _values
+from . import _values
+from ._pickle_zip import PickleZipBackend
 
 
 class Backend(Protocol):
@@ -28,12 +29,28 @@ class Backend(Protocol):
 
 
 class HDF5Backend:
-    """Default storage for thunk's supported scientific values."""
+    """HDF5 storage for scientific values. Requires the hdf5 extra."""
 
     suffix = ".h5"
     validate_result = staticmethod(_values.validate_result)
-    write_entry = staticmethod(_storage.write_entry)
-    read_entry = staticmethod(_storage.read_entry)
+
+    def __init__(self) -> None:
+        try:
+            from . import _storage
+        except ModuleNotFoundError as exc:
+            if exc.name != "h5py":
+                raise
+            raise ImportError(
+                "HDF5Backend requires h5py. Install 'thunk[hdf5]'."
+            ) from exc
+
+        self._storage = _storage
+
+    def write_entry(self, path: Path, result: Any, argument_digest: str, /) -> None:
+        self._storage.write_entry(path, result, argument_digest)
+
+    def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
+        return self._storage.read_entry(path, expected_argument_digest)
 
 
-DEFAULT_BACKEND: Backend = HDF5Backend()
+DEFAULT_BACKEND: Backend = PickleZipBackend()

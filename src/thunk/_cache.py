@@ -331,7 +331,7 @@ class CachedFunction[**P, R]:
         -------
         pathlib.Path
             With the default backend, a path of the form
-            ``<directory>/<module>.<qualname>/<version>/<call-sha256>.h5``.
+            ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
 
         Raises
         ------
@@ -447,8 +447,8 @@ def cache(
 
     Supports bare decoration (``@thunk.cache``), configured decoration
     (``@thunk.cache(...)``), and wrapping an existing callable
-    (``thunk.cache(f, ...)``). By default entries are HDF5 files under
-    ``<directory>/<module>.<qualname>/<version>/<call-sha256>.h5``.
+    (``thunk.cache(f, ...)``). By default entries are ZIP files under
+    ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
 
     Parameters
     ----------
@@ -466,7 +466,8 @@ def cache(
         still validated against the function signature and forwarded to the
         wrapped function on cache misses.
     backend : Backend, optional
-        Result storage implementation. Defaults to HDF5Backend().
+        Result storage implementation. Defaults to PickleZipBackend().
+        Only load pickles from trusted directories. Loading can execute code.
         The backend does not change how arguments are hashed.
 
     Returns

@@ -116,3 +116,25 @@ def test_imported_function_and_dataclass_input_across_processes(tmp_path: Path) 
         env={"PYTHONHASHSEED": "12345"},
     )
     assert out.strip() == str(expected.tolist())
+
+
+def test_default_cache_without_h5py(tmp_path: Path) -> None:
+    run_fresh(f"""
+        import sys
+        sys.modules["h5py"] = None
+
+        import thunk
+
+        @thunk.cache(directory={str(tmp_path)!r})
+        def compute():
+            return 42
+
+        assert compute() == compute() == 42
+        assert compute.path().suffix == ".zip"
+        try:
+            thunk.HDF5Backend()
+        except ImportError as exc:
+            assert "thunk[hdf5]" in str(exc)
+        else:
+            raise AssertionError("HDF5Backend should require h5py")
+    """)

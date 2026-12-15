@@ -933,17 +933,20 @@ name = "thunk"
 version = "0.3.0"
 source = { editable = "." }
 dependencies = [
-    { name = "h5py" },
     { name = "numpy" },
 ]
 
 [package.optional-dependencies]
+hdf5 = [
+    { name = "h5py" },
+]
 jax = [
     { name = "jax" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "h5py" },
     { name = "jax" },
     { name = "prek" },
     { name = "pytest" },
@@ -961,14 +964,15 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "h5py", specifier = ">=3.16.0" },
+    { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.16.0" },
     { name = "jax", marker = "extra == 'jax'", specifier = ">=0.11.2" },
     { name = "numpy", specifier = ">=2.5.3" },
 ]
-provides-extras = ["jax"]
+provides-extras = ["hdf5", "jax"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "h5py", specifier = ">=3.16.0" },
     { name = "jax", specifier = ">=0.11.2" },
     { name = "prek", specifier = ">=0.5.3" },
     { name = "pytest", specifier = ">=9.1.1" },

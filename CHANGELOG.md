@@ -8,9 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Choose result storage with `@thunk.cache(backend=...)`. HDF5 remains the
-  default. `PickleZipBackend` stores picklable results in trusted caches,
-  and the `Backend` protocol supports custom single-file formats.
+- Choose result storage with `@thunk.cache(backend=...)` and implement
+  custom single-file formats with the `Backend` protocol.
+
+### Changed
+
+- **Breaking change** — `PickleZipBackend` is now the default. Use trusted
+  cache directories because loading pickle can execute code. Existing `.h5`
+  files are ignored unless you install `thunk[hdf5]` and select
+  `backend=thunk.HDF5Backend()`. There is no automatic migration.
 
 ## [0.3.0] - 2026-12-13
 

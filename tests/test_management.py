@@ -74,10 +74,10 @@ def test_cache_info_counts_current_version_entry_files(tmp_path: Path) -> None:
     assert other_function(1) == 1
 
     version_dir = f.path(1).parent
-    (version_dir / "notes.h5").write_bytes(b"unrelated")
-    (version_dir / ("0" * 64 + ".h5")).mkdir()
-    (version_dir / ("a" * 64 + ".h5")).symlink_to(f.path(1))
-    (version_dir / ("b" * 64 + ".h5")).symlink_to(version_dir / "missing")
+    (version_dir / "notes.zip").write_bytes(b"unrelated")
+    (version_dir / ("0" * 64 + ".zip")).mkdir()
+    (version_dir / ("a" * 64 + ".zip")).symlink_to(f.path(1))
+    (version_dir / ("b" * 64 + ".zip")).symlink_to(version_dir / "missing")
     f.path(2).write_bytes(b"damaged cache entry")
 
     info = f.cache_info()

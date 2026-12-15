@@ -5,8 +5,8 @@ import pytest
 import thunk
 
 
-class AlternateFormat(thunk.HDF5Backend):
-    suffix = ".alternate.h5"
+class AlternateFormat(thunk.PickleZipBackend):
+    suffix = ".alternate.zip"
 
 
 def test_backend_scopes_entry_operations(tmp_path: Path) -> None:
@@ -14,12 +14,15 @@ def test_backend_scopes_entry_operations(tmp_path: Path) -> None:
         return x
 
     default = thunk.cache(compute, directory=tmp_path)
-    explicit = thunk.cache(compute, directory=tmp_path, backend=thunk.HDF5Backend())
+    explicit = thunk.cache(
+        compute, directory=tmp_path, backend=thunk.PickleZipBackend()
+    )
     alternate = thunk.cache(compute, directory=tmp_path, backend=AlternateFormat())
+    assert default.path(1).suffix == ".zip"
     assert default(1) == 1
     assert explicit.exists(1)
     assert not alternate.exists(1)
-    assert alternate.path(1) == default.path(1).with_suffix(".alternate.h5")
+    assert alternate.path(1) == default.path(1).with_suffix(".alternate.zip")
     assert alternate(1) == 1
     alternate.refresh(2)
     assert alternate.cache_info().entries == 2
@@ -32,7 +35,7 @@ def test_backend_scopes_entry_operations(tmp_path: Path) -> None:
 
 
 def test_unsafe_backend_suffix(tmp_path: Path) -> None:
-    class UnsafeFormat(thunk.HDF5Backend):
+    class UnsafeFormat(thunk.PickleZipBackend):
         suffix = ".data/../../other"
 
     def compute() -> None:

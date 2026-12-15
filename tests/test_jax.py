@@ -91,7 +91,7 @@ def test_key_roundtrip(
     x = jax.random.split(key, shape) if shape else key
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def keep_key(k: jax.Array) -> jax.Array:
         nonlocal calls
         calls += 1
@@ -132,7 +132,7 @@ def test_nested_jax_inputs_outputs_and_no_redundant_hit_transfer(
     )
     calls = 0
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def run(x: MixedInput) -> Any:
         nonlocal calls
         calls += 1
@@ -190,11 +190,11 @@ def test_invalid_arrays_rejected_and_preserve_entries(
 ) -> None:
     bad_out: list[Any] = []
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def accept_input(x: jax.Array) -> jax.Array:
         return x
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def produce_output(seed: int) -> jax.Array:
         if bad_out:
             return bad_out[0]
@@ -259,7 +259,7 @@ def test_nested_jax_error_path(tmp_path: Path) -> None:
 def test_legacy_key_and_digest_tags(tmp_path: Path) -> None:
     x = jax.random.PRNGKey(0)
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def identity(k: jax.Array) -> jax.Array:
         return k
 
@@ -350,7 +350,7 @@ def test_x64_fresh_processes(tmp_path: Path) -> None:
 
         jax.config.update("jax_enable_x64", True)
 
-        @thunk.cache(directory={str(tmp_path)!r})
+        @thunk.cache(backend=thunk.HDF5Backend(), directory={str(tmp_path)!r})
         def make(dtype_name: str) -> jax.Array:
             return jax.numpy.asarray([2**40], dtype=dtype_name)
 
@@ -366,7 +366,7 @@ def test_x64_fresh_processes(tmp_path: Path) -> None:
 
         jax.config.update("jax_enable_x64", False)
 
-        @thunk.cache(directory={str(tmp_path)!r})
+        @thunk.cache(backend=thunk.HDF5Backend(), directory={str(tmp_path)!r})
         def make(dtype_name: str) -> jax.Array:
             raise AssertionError("body must not run")
 
@@ -437,7 +437,7 @@ def test_custom_prng_rejected(tmp_path: Path, name: str) -> None:
 def test_failed_host_transfer_preserves_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def make(n: int) -> jax.Array:
         return jax.numpy.ones(n, dtype=jax.numpy.float32)
 

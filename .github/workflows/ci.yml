@@ -42,6 +42,8 @@ jobs:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
       - run: uv sync --no-dev --group test --locked
+      - run: uv run --no-sync pytest tests/test_backend.py tests/test_pickle_zip.py tests/test_fresh_process.py
+      - run: uv sync --no-dev --group test --extra hdf5 --locked
       - run: uv run --no-sync python -c "import importlib.util; assert importlib.util.find_spec('jax') is None"
       - run: uv run --no-sync pytest
 
@@ -61,7 +63,7 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-      - run: uv sync --no-dev --group test --extra jax --locked
+      - run: uv sync --no-dev --group test --extra hdf5 --extra jax --locked
       - run: uv run --no-sync pytest
 
   docs:

@@ -76,7 +76,7 @@ Options
      - Iterable of parameter names (exact ``str``) excluded from the cache key.
        Passing a bare ``str`` or ``bytes`` raises ``TypeError``.
    * - ``backend``
-     - ``HDF5Backend()``
+     - ``PickleZipBackend()``
      - Result storage instance. See :doc:`storage` for PickleZip and custom backends.
 
 Every name in ``ignore`` must exist in the wrapped function's signature, or

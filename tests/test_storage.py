@@ -282,7 +282,7 @@ def test_not_hdf5_and_atomic_write_behavior(
     with pytest.raises(thunk.StorageFormatError):
         read_entry(bad, digest_arguments({}))
 
-    @thunk.cache(directory=tmp_path)
+    @thunk.cache(backend=thunk.HDF5Backend(), directory=tmp_path)
     def compute() -> int:
         return 1
 

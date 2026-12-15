@@ -44,7 +44,7 @@ class PickleZipBackend:
             if archive.comment != _COMMENT_PREFIX + expected_argument_digest.encode(
                 "ascii"
             ):
-                raise DigestMismatchError(f"{path}: argument digest mismatch")
+                raise DigestMismatchError(f"{path}: argument_digest mismatch")
             members = archive.infolist()
             if (
                 len(members) != 1

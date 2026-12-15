@@ -13,6 +13,10 @@ uv add thunk
 pip install thunk
 ```
 
+The base package requires NumPy. Install `thunk[hdf5]` to use HDF5.
+**Use a trusted cache directory.** The default backend loads pickles, which
+can execute code.
+
 ## Quick start
 
 Decorate an expensive deterministic computation with `@thunk.cache`. Restart the
@@ -104,8 +108,8 @@ names (not lambdas, generators, async functions, classes, bound methods, or
 By default, entries are stored under
 
 ```text
-<directory>/<module>.<qualname>/<version>/<call-sha256>.h5
-.thunk/__main__.mean_spectrum/1/<digest>.h5
+<directory>/<module>.<qualname>/<version>/<call-sha256>.zip
+.thunk/__main__.mean_spectrum/1/<digest>.zip
 ```
 
 - **You own invalidation.** Bump `version` whenever code, closure state,
@@ -127,13 +131,12 @@ By default, entries are stored under
 
 ## Storage backends
 
-HDF5 is the default. To cache a picklable result such as a dataclass or
-named tuple, use `thunk.PickleZipBackend()`. It stores the entire result
+The default `thunk.PickleZipBackend()` accepts picklable results, including
+dataclasses and named tuples. It stores the entire result
 in one uncompressed ZIP member using pickle protocol 5. ZIP checks the
 CRC-32 checksum on read.
 
-**Use PickleZip only with trusted cache directories.** Loading a pickle can
-execute code. Keep result classes importable under the same names across
+Keep result classes importable under the same names across
 sessions and bump `version` when their definitions become incompatible.
 
 ```python
@@ -149,10 +152,15 @@ class Summary:
     samples: np.ndarray
 
 
-@thunk.cache(backend=thunk.PickleZipBackend())
+@thunk.cache
 def summarize(x: np.ndarray) -> Summary:
     return Summary(float(x.mean()), x)
 ```
+
+**To reuse existing HDF5 entries**, run `uv add 'thunk[hdf5]'` and use
+`@thunk.cache(backend=thunk.HDF5Backend())` with the same directory and
+version. The default ignores existing `.h5` files and computes a new `.zip`
+entry on the first call. No automatic migration takes place.
 
 The backend controls result storage. Argument hashing and atomic writes
 are shared. HDF5 (`.h5`) and PickleZip (`.zip`) can coexist in one cache.
@@ -161,7 +169,8 @@ Custom backends implement [`thunk.Backend`](src/thunk/_backend.py).
 
 ## Supported values, hashing, and storage costs
 
-The output column and storage guarantees below describe the default HDF5 backend.
+PickleZip accepts any picklable result. The table lists input hashing rules
+and the narrower set of results supported by the optional HDF5 backend.
 
 Arguments are bound once via `inspect.signature(f)` (without evaluating
 annotations or inspecting the body). The SHA-256 digest covers the function
@@ -170,31 +179,28 @@ framing. Equivalent calls—such as `f(1)`, `f(x=1)`, and `f(1, 2)`
 for `def f(x, y=2)`—share an entry. Variadic `*args` and `**kwargs` are
 supported.
 
-| Runtime value | Input hashing | Output storage |
+| Runtime value | Input hashing | HDF5 output storage |
 | --- | --- | --- |
 | `None`, `bool`, `int`, `float`, `str` | Yes (`True`, `1`, `1.0` stay distinct) | Yes (`None` is a valid cached result) |
 | `list`, `tuple` | Yes (type and order preserved) | Yes |
 | `dict[str, ...]` | Yes (insertion order preserved) | Yes (indexed children for arbitrary string keys) |
-| Dataclass instances | Yes (module, qualname, and fields) | Deferred (`ValueTypeError`) |
+| Dataclass instances | Yes (module, qualname, and fields) | Unsupported (`ValueTypeError`) |
 | NumPy numeric and boolean scalars (`biufc`) | Yes (distinct from Python scalars and 0-D arrays) | Yes (dtype preserved) |
 | NumPy arrays (`biufcUS` dtypes) | Yes (layout and endianness normalized) | Yes |
 | JAX arrays and typed PRNG keys | Yes (optional `thunk[jax]`) | Yes |
 
-- **Storage and compute costs.** Each entry is a single HDF5 file storing only
-  the `/result` tree plus `format_version`, `argument_digest`, and
-  `result_digest` attributes—no JSON sidecars, lockfiles, or duplicated input
-  arrays. Hashing is linear in input size, runs on every call so mutations are
-  observed, and synchronizes JAX inputs to the host even on hits.
+- **Storage and compute costs.** Each backend writes one file per entry.
+  PickleZip checks CRC-32 on read. HDF5 verifies a SHA-256 result digest.
+  Hashing is linear in input size, runs on every call so mutations are observed, and synchronizes JAX inputs to the host even on hits.
 - **Integrity and failure safety.** Only an absent entry triggers computation.
   Invalid calls fail with `TypeError` even on hits; unsupported inputs or cycles
   fail with `ValueTypeError` and a nested path before execution. Writes go to a
   temporary file in the version directory and publish via atomic replacement so
   failed runs or serialization errors leave existing entries untouched. Corrupt
-  files, unknown format versions (`StorageFormatError`), swapped or tampered
+  files, unknown format versions (`StorageFormatError`), swapped
   entries (`DigestMismatchError`), and permission errors propagate without
   silent recomputation. Calls, `refresh()`, `exists()`, and `invalidate()` reject
-  symbolic links at the namespace, version, or entry path. The default backend never uses
-  `pickle`, imports classes from disk, or consults annotations.
+  symbolic links at the namespace, version, or entry path.
 
 ## JAX arrays and random keys
 
