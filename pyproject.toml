@@ -1,6 +1,6 @@
 [project]
 name = "jafiz"
-version = "0.3.0"
+version = "0.4.0"
 description = "Persistent disk memoization for scientific Python functions"
 readme = "README.md"
 license = "MIT"
