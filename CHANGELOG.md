@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - Choose result storage with `@jafiz.cache(backend=...)` and implement
@@ -137,7 +139,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ThunkError` exception hierarchy.
 - Typed package (`py.typed`) for Python 3.12 to 3.14.
 
-[Unreleased]: https://github.com/binado/jafiz/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/binado/jafiz/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/binado/jafiz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/binado/jafiz/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/binado/jafiz/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/binado/jafiz/compare/v0.1.0...v0.1.1
