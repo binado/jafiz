@@ -1,6 +1,7 @@
 """Single-member ZIP storage for trusted pickle results."""
 
 import pickle
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from zipfile import ZIP_STORED, BadZipFile, ZipFile
@@ -35,7 +36,9 @@ class PickleZipBackend:
                 try:
                     pickle.dump(result, stream, protocol=5)
                 except (pickle.PicklingError, AttributeError, TypeError) as exc:
-                    raise ValueTypeError(f"result: cannot pickle value: {exc}") from exc
+                    raise ValueTypeError(
+                        f"{path}: result: cannot pickle value: {exc}"
+                    ) from exc
 
     def read_entry(self, path: Path, expected_argument_digest: str, /) -> Any:
         try:
@@ -43,7 +46,9 @@ class PickleZipBackend:
         except FileNotFoundError as exc:
             raise CacheFileNotFoundError(f"{path}: no cache entry file") from exc
         except BadZipFile as exc:
-            raise StorageFormatError(f"{path}: unreadable pickle ZIP entry") from exc
+            raise StorageFormatError(
+                f"{path}: unreadable pickle ZIP entry: {exc}"
+            ) from exc
 
         with archive:
             if not archive.comment.startswith(_COMMENT_PREFIX):
@@ -60,23 +65,24 @@ class PickleZipBackend:
             ):
                 raise StorageFormatError(f"{path}: invalid pickle ZIP member")
             try:
-                with archive.open(members[0]) as stream:
-                    result = pickle.load(stream)
-                    # Pickle stops at its STOP opcode. ZIP checks CRC at member EOF.
-                    trailing = stream.read(1)
-            except (
-                BadZipFile,
-                pickle.UnpicklingError,
-                EOFError,
-                ImportError,
-                AttributeError,
-                ValueError,
-                FileNotFoundError,
-                RuntimeError,
-            ) as exc:
+                # Verify the entire member's CRC before any restore hooks run.
+                stream = BytesIO(archive.read(members[0]))
+            except (BadZipFile, EOFError, RuntimeError) as exc:
                 raise StorageFormatError(
-                    f"{path}: unreadable pickle ZIP entry"
+                    f"{path}: unreadable pickle ZIP entry: {exc}"
                 ) from exc
-            if trailing:
-                raise StorageFormatError(f"{path}: trailing data after ZIP pickle")
-            return result
+
+        try:
+            result = pickle.load(stream)
+        except (
+            pickle.UnpicklingError,
+            EOFError,
+            OverflowError,
+            FileNotFoundError,
+        ) as exc:
+            raise StorageFormatError(
+                f"{path}: unreadable pickle ZIP entry: {exc}"
+            ) from exc
+        if stream.read(1):
+            raise StorageFormatError(f"{path}: trailing data after ZIP pickle")
+        return result

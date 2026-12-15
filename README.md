@@ -133,8 +133,10 @@ By default, entries are stored under
 
 The default `thunk.PickleZipBackend()` accepts picklable results, including
 dataclasses and named tuples. It stores the entire result
-in one uncompressed ZIP member using pickle protocol 5. ZIP checks the
-CRC-32 checksum on read.
+in one uncompressed ZIP member using pickle protocol 5. On a cache hit, thunk reads
+the full member into memory and verifies its CRC-32 checksum before unpickling.
+Missing result classes and exceptions such as `ValueError` or `RuntimeError`
+from restoration hooks propagate without recomputing the result.
 
 Keep result classes importable under the same names across
 sessions and bump `version` when their definitions become incompatible.
