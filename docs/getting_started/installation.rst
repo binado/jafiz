@@ -49,13 +49,10 @@ For GPU or TPU support, install the matching JAX build from the
 `JAX installation guide <https://docs.jax.dev/en/latest/installation.html>`_.
 Importing ``stashed`` or caching NumPy-only functions never imports JAX.
 
-Building the documentation
---------------------------
+Upgrading from jafiz or thunk
+-----------------------------
 
-The documentation is built with Sphinx from the ``docs`` dependency group:
+``stashed`` was previously published as ``jafiz`` and ``thunk``. See
+:doc:`/user_guide/migration` for the renamed imports and cache directories.
 
-.. code-block:: console
-
-   $ uv sync --group docs
-   $ just docs build   # warnings are errors
-   $ just docs open    # build and open in a browser
+To work on ``stashed`` itself, see :doc:`/development`.

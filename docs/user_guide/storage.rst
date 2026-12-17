@@ -36,7 +36,8 @@ can find it when loading the entry in a new session.
 
 Each ``.zip`` entry stores one uncompressed ``result.pkl`` member using
 pickle protocol 5. The reader checks the format version and argument digest
-in the ZIP comment before loading the result. Keep class names and dependencies
+in the ZIP comment, then reads the whole member into memory and verifies its
+CRC-32 checksum before unpickling. Keep class names and dependencies
 compatible across sessions, or bump the cache version. Changing backends
 keeps the same call digest and selects a different file suffix.
 

@@ -31,8 +31,8 @@ All runtime domain errors raised deliberately by ``stashed`` inherit from
    * - :exc:`~stashed.StorageFormatError`
      - ``StashedError``, ``ValueError``
      - Unreadable entry file, failed ZIP checksum, a PickleZip entry with an
-       unsupported format, wrong member layout, trailing data, or a pickle that
-       cannot be restored, unsupported ``format_version``,
+       unsupported format, wrong member layout, trailing data, or a truncated
+       or malformed pickle, unsupported ``format_version``,
        malformed HDF5 structure or attributes, non-hard links inside an entry,
        non-regular file at the entry path, symlinked namespace/version
        directory, or a version directory escaping the configured root.
@@ -61,8 +61,11 @@ Standard Python exceptions are raised for non-domain failures:
   when a directory occupies the entry path) propagate unchanged.
 
 PickleZip needs result classes that are importable and compatible with their
-saved state. If an entry cannot be restored after a class change, use
-``refresh()`` or bump ``version``.
+saved state. A missing class raises the ``AttributeError`` or
+``ModuleNotFoundError`` from pickle, and exceptions such as ``ValueError`` or
+``RuntimeError`` raised while a result restores itself propagate unchanged.
+None of these triggers a recomputation. If an entry cannot be restored after a
+class change, use ``refresh()`` or bump ``version``.
 
 Path-aware diagnostics
 ----------------------

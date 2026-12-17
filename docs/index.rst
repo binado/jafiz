@@ -51,14 +51,20 @@ Where to start
 
 - :doc:`getting_started/index`: install ``stashed`` and run your first cached
   computation.
-- :doc:`user_guide/index`: learn how caching, value hashing, storage backends,
-  optional JAX integration, error handling, and migration from 0.2.x work.
+- :doc:`tutorials/index`: follow a cached analysis step by step, from repeated
+  runs and version bumps to structured results and storage backends.
+- :doc:`user_guide/index`: look up how caching, value hashing, storage backends,
+  optional JAX integration, error handling, and migration from older releases
+  work.
 - :doc:`reference/index`: browse the public API reference.
+- :doc:`development`: set up a development environment and run the checks.
 
 .. toctree::
    :maxdepth: 2
    :hidden:
 
    getting_started/index
+   tutorials/index
    user_guide/index
    reference/index
+   development
