@@ -220,13 +220,13 @@ class Hasher:
         return self._h.hexdigest()
 
 
-def digest_arguments(
-    arguments: Mapping[str, Any], *, namespace: str = "", version: str = ""
-) -> str:
-    """Hash the function namespace, version, and bound arguments in signature order."""
+def digest_arguments(arguments: Mapping[str, Any]) -> str:
+    """Hash bound arguments in signature order.
+
+    The cache directory and version identify the computation through the entry
+    path, so neither is part of the call digest.
+    """
     hasher = Hasher()
-    hasher.feed_str(namespace, "namespace")
-    hasher.feed_str(version, "version")
     hasher.feed_dict_start(len(arguments))
     for name, value in arguments.items():
         hasher.feed_str(name, name)

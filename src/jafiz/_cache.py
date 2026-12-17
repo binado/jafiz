@@ -17,6 +17,7 @@ __all__ = ["cache", "CachedFunction"]
 type PathLike = str | os.PathLike[str]
 
 _SAFE_VERSION = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+_DEFAULT_ROOT = Path(".jafiz")
 
 
 def _validate_directory(directory: PathLike) -> Path:
@@ -164,7 +165,7 @@ class CachedFunction[**P, R]:
         self,
         function: Callable[P, R],
         *,
-        directory: Path,
+        directory: Path | None,
         version: str,
         ignore: tuple[str, ...],
         backend: Backend = DEFAULT_BACKEND,
@@ -178,13 +179,19 @@ class CachedFunction[**P, R]:
         functools.update_wrapper(self, function)
         self._function = function
         self._signature = signature
-        self._namespace = CacheNamespace(directory, namespace, version, backend)
+        if directory is None:
+            self._namespace = CacheNamespace(
+                _DEFAULT_ROOT, version, backend, name=namespace
+            )
+        else:
+            self._namespace = CacheNamespace(directory, version, backend)
+        self._label = namespace
         self._ignore = frozenset(ignore)
 
     def __repr__(self) -> str:
         namespace = self._namespace
         return (
-            f"<CachedFunction {namespace.name} "
+            f"<CachedFunction {self._label} "
             f"version={namespace.version!r} directory={str(namespace.directory)!r}>"
         )
 
@@ -331,7 +338,8 @@ class CachedFunction[**P, R]:
         -------
         pathlib.Path
             With the default backend, a path of the form
-            ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
+            ``<directory>/<version>/<call-sha256>.zip``. Without an explicit
+            ``directory``, ``<directory>`` is ``.jafiz/<module>.<qualname>``.
 
         Raises
         ------
@@ -383,25 +391,28 @@ class CachedFunction[**P, R]:
         Raises
         ------
         StorageFormatError
-            If the namespace or version path is a symbolic link, not a
-            directory, or resolves outside the configured cache root.
+            If the version path or a default namespace directory is a symbolic
+            link, or the version path is not a directory or resolves outside
+            the cache directory.
         """
         return self._namespace.info()
 
     def clear(self) -> None:
         """Remove only jafiz entry files for this function's current version.
 
-        Deletes only regular files matching ``<64-hex><backend suffix>`` inside the
-        function's current version directory. Neighboring functions, other
-        versions, subdirectories, symbolic links, and unrelated files are left
-        untouched. Calling ``clear()`` when the version directory does not exist
-        is a no-op.
+        Deletes only regular files matching ``<64-hex><backend suffix>`` inside
+        ``<directory>/<version>``. Other versions, subdirectories, symbolic
+        links, and unrelated files are left untouched. Functions that share the
+        same explicit directory and version share these entries, so clearing
+        one clears both. Calling ``clear()`` when the version directory does not
+        exist is a no-op.
 
         Raises
         ------
         StorageFormatError
-            If the namespace or version path is a symbolic link, not a
-            directory, or resolves outside the configured cache root.
+            If the version path or a default namespace directory is a symbolic
+            link, or the version path is not a directory or resolves outside
+            the cache directory.
         """
         self._namespace.clear()
 
@@ -415,7 +426,7 @@ def cache[**P, R](
     function: Callable[P, R],
     /,
     *,
-    directory: PathLike = ".jafiz",
+    directory: PathLike | None = None,
     version: str = "1",
     ignore: Iterable[str] = (),
     backend: Backend = DEFAULT_BACKEND,
@@ -427,7 +438,7 @@ def cache(
     function: None = None,
     /,
     *,
-    directory: PathLike = ".jafiz",
+    directory: PathLike | None = None,
     version: str = "1",
     ignore: Iterable[str] = (),
     backend: Backend = DEFAULT_BACKEND,
@@ -438,7 +449,7 @@ def cache(
     function: Callable[..., Any] | None = None,
     /,
     *,
-    directory: PathLike = ".jafiz",
+    directory: PathLike | None = None,
     version: str = "1",
     ignore: Iterable[str] = (),
     backend: Backend = DEFAULT_BACKEND,
@@ -448,19 +459,24 @@ def cache(
     Supports bare decoration (``@jafiz.cache``), configured decoration
     (``@jafiz.cache(...)``), and wrapping an existing callable
     (``jafiz.cache(f, ...)``). By default entries are ZIP files under
-    ``<directory>/<module>.<qualname>/<version>/<call-sha256>.zip``.
+    ``<directory>/<version>/<call-sha256>.zip``.
 
     Parameters
     ----------
     function : callable, optional
         Synchronous Python function to wrap. When omitted, returns a reusable
         decorator configured with the supplied options.
-    directory : str or os.PathLike[str], default ".jafiz"
-        Root cache directory shared across cached functions.
+    directory : str or os.PathLike[str], optional
+        Directory that identifies one computation. Entries are stored directly
+        under ``<directory>/<version>``, so moving or renaming the function
+        keeps its cache. Give each independent computation its own directory:
+        functions sharing a directory and version share entries. When omitted,
+        defaults to ``.jafiz/<module>.<qualname>``.
     version : str, default "1"
         Explicit computation revision, restricted to a single safe path
         component matching ``[A-Za-z0-9_][A-Za-z0-9._-]*``. Bump this whenever
-        the function's implementation or external inputs change.
+        the function's implementation or external inputs change. Neither the
+        directory nor the version is part of the call digest.
     ignore : iterable of str, default ()
         Parameter names excluded from the cache key. Ignored arguments are
         still validated against the function signature and forwarded to the
@@ -495,11 +511,11 @@ def cache(
     --------
     >>> import numpy as np
     >>> import jafiz
-    >>> @jafiz.cache(directory="results", version="1", ignore=("verbose",))
+    >>> @jafiz.cache(directory="results/scale", version="1", ignore=("verbose",))
     ... def scale(x: np.ndarray, factor: float = 2.0, *, verbose: bool = False):
     ...     return x * factor
     """
-    root = _validate_directory(directory)
+    root = None if directory is None else _validate_directory(directory)
     ver = _validate_version(version)
     ignored = _normalize_ignore(ignore)
 

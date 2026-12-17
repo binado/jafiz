@@ -67,7 +67,7 @@ def test_cache_info_counts_current_version_entry_files(tmp_path: Path) -> None:
     other_version = jafiz.cache(f.__wrapped__, directory=cache_dir, version="2")
     assert other_version(1) == 2
 
-    @jafiz.cache(directory=cache_dir)
+    @jafiz.cache(directory=tmp_path / "other")
     def other_function(x: int) -> int:
         return x
 

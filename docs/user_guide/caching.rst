@@ -14,14 +14,14 @@ Three equivalent calling styles are supported:
    import jafiz
 
 
-   # 1. Bare decorator (default directory=".jafiz", version="1", ignore=())
+   # 1. Bare decorator (directory=".jafiz/<module>.<qualname>", version="1", ignore=())
    @jafiz.cache
    def bare(x: int) -> int:
        return x * 2
 
 
    # 2. Configured decorator (also works with empty parentheses @jafiz.cache())
-   @jafiz.cache(directory="results", version="2", ignore=("workers", "verbose"))
+   @jafiz.cache(directory="results/simulate", version="2", ignore=("workers", "verbose"))
    def simulate(x: float, *, seed: int = 42, workers: int = 4, verbose: bool = False) -> float:
        return x + seed
 
@@ -31,14 +31,15 @@ Three equivalent calling styles are supported:
        return x + 1
 
 
-   cached_plain = jafiz.cache(plain, directory="results", version="1")
+   cached_plain = jafiz.cache(plain, directory="results/plain", version="1")
 
 Calling ``jafiz.cache(...)`` without a function returns a reusable decorator
-that can be applied to multiple functions:
+that can be applied to multiple functions. Leave ``directory`` out so each
+function gets its own default directory:
 
 .. code-block:: python
 
-   project_cache = jafiz.cache(directory="results", ignore=("debug",))
+   project_cache = jafiz.cache(version="2", ignore=("debug",))
 
 
    @project_cache
@@ -64,9 +65,11 @@ Options
      - Default
      - Meaning
    * - ``directory``
-     - ``".jafiz"``
-     - Cache root directory (``str`` or ``os.PathLike[str]``) shared across
-       multiple cached functions. Must be non-empty and free of NUL bytes.
+     - ``.jafiz/<module>.<qualname>``
+     - Directory for one computation (``str`` or ``os.PathLike[str]``).
+       Entries live in ``<directory>/<version>/``. Functions sharing a
+       directory and version share entries. Must be non-empty and free of NUL
+       bytes.
    * - ``version``
      - ``"1"``
      - Explicit computation revision (exact ``str``). Must be a single safe

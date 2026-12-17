@@ -12,8 +12,8 @@ Argument binding and equivalence
 On every call, ``jafiz`` binds ``(*args, **kwargs)`` once with
 ``inspect.signature(f).bind(*args, **kwargs)`` and applies defaults with
 ``bound.apply_defaults()``. Any parameter listed in ``ignore`` is removed from
-the bound mapping. The length-framed SHA-256 digest covers the function
-namespace, version, and remaining arguments in signature order.
+the bound mapping. The length-framed SHA-256 digest covers the remaining
+arguments in signature order. The directory and version are not hashed.
 
 As a result, equivalent calls share a single cache entry:
 

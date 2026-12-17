@@ -3,8 +3,9 @@ jafiz
 
 ``jafiz`` provides persistent disk memoization for scientific Python functions.
 Decorate a deterministic function with :func:`jafiz.cache` to hash bound
-runtime arguments with length-framed SHA-256. By default, each result is stored
-in ``<directory>/<module>.<qualname>/<version>/<digest>.zip``.
+runtime arguments with length-framed SHA-256. Each result is stored in
+``<directory>/<version>/<digest>.zip``, where ``directory`` defaults to
+``.jafiz/<module>.<qualname>``.
 
 Restart a notebook kernel, tweak downstream analysis or plotting code, and run
 everything again to load the saved arrays from disk instead of recomputing
@@ -51,7 +52,7 @@ Where to start
 - :doc:`getting_started/index`: install ``jafiz`` and run your first cached
   computation.
 - :doc:`user_guide/index`: learn how caching, value hashing, storage backends,
-  optional JAX integration, error handling, and migration from 0.2.x work.
+  optional JAX integration, error handling, and migration between releases work.
 - :doc:`reference/index`: browse the public API reference.
 
 .. toctree::

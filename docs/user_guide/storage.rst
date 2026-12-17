@@ -67,21 +67,24 @@ you trust.
 Directory layout
 ----------------
 
-The default layout is shown below. HDF5 uses the same path with a ``.h5`` suffix.
+The layout is shown below. HDF5 uses the same path with a ``.h5`` suffix.
 
 .. code-block:: text
 
-   <directory>/<module>.<qualname>/<version>/<call-sha256>.zip
+   <directory>/<version>/<call-sha256>.zip
 
-For example, a function ``mean_spectrum`` defined in a notebook or script
-(``__main__``) with default options writes to:
+An explicit ``directory`` identifies the computation, so moving or renaming
+the function keeps its entries. Without one, ``directory`` defaults to
+``.jafiz/<module>.<qualname>``. For example, a function ``mean_spectrum``
+defined in a notebook or script (``__main__``) with default options writes to:
 
 .. code-block:: text
 
    .jafiz/__main__.mean_spectrum/1/<64-hex-digest>.zip
 
 Functions imported from a module use that module's full dotted name, such as
-``.jafiz/mypkg.analysis.mean_spectrum/1/<digest>.zip``.
+``.jafiz/mypkg.analysis.mean_spectrum/1/<digest>.zip``. Moving such a function
+to another module changes its default directory and starts a cold cache.
 
 Add ``.jafiz/`` (or your configured ``directory``) to ``.gitignore`` so local
 caches stay out of version control.
@@ -98,15 +101,16 @@ Invalidation and lifecycle
 - **Pass varying inputs explicitly.** Pass random seeds, JAX PRNG keys, and
   configuration parameters as function arguments. Passing only a filename string
   hashes the string itself and cannot detect edits to the file on disk.
-- **Watch for namespace collisions.** Two notebooks or scripts sharing the same
-  ``directory`` can both define ``__main__.simulate``. Use distinct
-  ``directory`` roots per project/notebook, or import uniquely named functions
-  from modules. The same caution applies to separate closures sharing a
-  qualified name.
+- **Use one directory per computation.** Functions sharing an explicit
+  ``directory`` and ``version`` share entries: equivalent calls can return
+  another function's result, and ``clear()`` deletes both. With default
+  directories, two notebooks or scripts can both define ``__main__.simulate``.
+  Use distinct directories or import uniquely named functions from modules.
+  The same caution applies to separate closures sharing a qualified name.
 - **Version retention and ``clear()``.** Old version directories remain on disk
   until you remove them. Calling :meth:`~jafiz.CachedFunction.clear` deletes
-  only regular files matching ``<64-hex><backend suffix>`` inside the function's *current*
-  version directory; neighboring functions, other versions, subdirectories,
+  only regular files matching ``<64-hex><backend suffix>`` inside the *current*
+  version directory; other versions, subdirectories,
   symbolic links, and unrelated files (such as notes or custom ``.h5`` files)
   are preserved.
 
@@ -130,8 +134,8 @@ Each HDF5 file has three root attributes and a single root hard link named
    * - ``attrs["format_version"]``
      - Integer storage format version (currently ``1``).
    * - ``attrs["argument_digest"]``
-     - 64-character lowercase hex SHA-256 of the function namespace, version,
-       and bound non-ignored arguments.
+     - 64-character lowercase hex SHA-256 of the bound non-ignored
+       arguments.
    * - ``attrs["result_digest"]``
      - 64-character lowercase hex SHA-256 of the stored ``/result`` tree.
    * - ``/result``
@@ -182,12 +186,18 @@ An in-progress computation can recreate an entry after ``invalidate()`` or
 Integrity and filesystem safety
 -------------------------------
 
-Before loading, ``jafiz`` rejects symbolic links at the namespace, version
-and entry paths and requires a regular entry file. Both built-in backends
-check the format version and argument digest. PickleZip checks the ZIP
+Before loading, ``jafiz`` rejects symbolic links at the version and entry
+paths, and at the ``<module>.<qualname>`` level of a default directory. An
+explicit ``directory`` may itself be a symbolic link. A regular entry file is
+required. Both built-in backends check the format version and argument digest.
+
+The argument digest covers only the call. An entry copied from another
+directory or version for an equivalent call has a matching digest and loads as
+a hit, so ``jafiz`` cannot detect it. Keep independent computations in
+separate directories and do not copy entries between them. PickleZip checks the ZIP
 member's CRC-32. HDF5 verifies hard links and compares the SHA-256 of the
 restored result tree against ``result_digest``.
 
 Both :meth:`~jafiz.CachedFunction.clear` and :meth:`~jafiz.CachedFunction.cache_info`
-verify that the resolved version directory stays two levels beneath the
-configured cache root before scanning it. Both skip symbolic links and unrelated files.
+verify that the resolved version directory stays directly beneath the
+cache directory before scanning it. Both skip symbolic links and unrelated files.

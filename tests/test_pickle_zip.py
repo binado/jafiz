@@ -207,7 +207,7 @@ def test_pickle_zip_failed_first_write(tmp_path: Path) -> None:
     def compute() -> object:
         return lambda: None
 
-    with pytest.raises(ValueTypeError, match="compute.*cannot pickle"):
+    with pytest.raises(ValueTypeError, match="cannot pickle"):
         compute()
     assert not compute.path().exists()
     assert list(tmp_path.rglob("*.tmp")) == []
