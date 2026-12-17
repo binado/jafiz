@@ -70,14 +70,11 @@ def test_decorator_forms_and_metadata(
     assert configured(4, verbose=True) == 5
     assert configured(4, verbose=False) == 5
     assert wrapped(4) == 3
-    assert wrapped.path(4).parts[-3:] == (
-        f"{wrapped.__module__}.{wrapped.__qualname__}",
-        "v1",
-        wrapped.path(4).name,
-    )
+    assert wrapped.path(4).parent == tmp_path / "wrapped" / "v1"
 
-    # Reusable configured decorator with a generator passed to ignore.
-    shared = jafiz.cache(directory=tmp_path / "shared", ignore=(k for k in ["debug"]))
+    # Reusable configured decorator with a generator passed to ignore. Default
+    # directories keep the two functions apart.
+    shared = jafiz.cache(version="2", ignore=(k for k in ["debug"]))
 
     @shared
     def first(x: int, debug: bool = False) -> int:
@@ -167,14 +164,15 @@ def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None
     arr[0, 0] = 99
     assert run(arr, Config(1.0, ("a",))) == 6
 
-    # Different version misses; different function namespace misses.
-    @jafiz.cache(directory=tmp_path, version="2")
-    def run_v2(x: Any, cfg: Any = None) -> int:
-        return 99
-
+    # Different version misses; different directory misses.
     same_name_v2 = jafiz.cache(run.__wrapped__, directory=tmp_path, version="2")
     assert same_name_v2(arr, Config(1.0, ("a",))) == 7
-    assert run_v2(arr, Config(1.0, ("a",))) == 99
+
+    @jafiz.cache(directory=tmp_path / "other")
+    def other(x: Any, cfg: Any = None) -> int:
+        return 99
+
+    assert other(arr, Config(1.0, ("a",))) == 99
 
 
 def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> None:
@@ -342,11 +340,11 @@ def test_path_exists_refresh_and_clear(
     assert f(1) == 13
     assert f(2) == 22  # sibling untouched by refresh
 
-    # Sibling version, sibling function, unrelated files, subdirs, and symlinks survive clear().
+    # Sibling version, other directory, unrelated files, subdirs, and symlinks survive clear().
     f_v2 = jafiz.cache(f.__wrapped__, directory=tmp_path, version="2")
     assert f_v2(1) == 14
 
-    @jafiz.cache(directory=tmp_path, version="1")
+    @jafiz.cache(directory=tmp_path / "sibling", version="1")
     def sibling(x: int) -> int:
         return x
 
@@ -401,13 +399,15 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("link_namespace", [False, True])
 def test_cache_refuses_symlinked_directories(
-    tmp_path: Path, link_namespace: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link_namespace: bool
 ) -> None:
-    @jafiz.cache(directory=tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    @jafiz.cache
     def f(x: int) -> int:
         return x + 1
 
-    @jafiz.cache(directory=tmp_path)
+    @jafiz.cache
     def g(x: int) -> int:
         return x + 2
 
@@ -426,22 +426,108 @@ def test_cache_refuses_symlinked_directories(
     assert g(1) == 3
 
 
-def test_swapping_same_arguments_across_functions_or_versions(tmp_path: Path) -> None:
-    @jafiz.cache(directory=tmp_path)
+def test_explicit_directory_may_be_a_symbolic_link(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    link = tmp_path / "results"
+    link.symlink_to(scratch, target_is_directory=True)
+
+    @jafiz.cache(directory=link)
     def f(x: int) -> int:
         return x + 1
 
-    @jafiz.cache(directory=tmp_path)
+    assert f(1) == 2
+    assert f.exists(1)
+    assert (scratch / "1" / f.path(1).name).is_file()
+    assert f.cache_info().entries == 1
+    f.clear()
+    assert f.cache_info().entries == 0
+
+
+def negate(x: int) -> int:
+    return -x
+
+
+def test_entries_copied_between_computations_are_not_detected(
+    tmp_path: Path,
+) -> None:
+    # The call digest no longer covers the directory or version, so an entry
+    # copied from another computation with equivalent arguments loads as a hit.
+    @jafiz.cache(directory=tmp_path / "f")
+    def f(x: int) -> int:
+        return x + 1
+
+    @jafiz.cache(directory=tmp_path / "g")
     def g(x: int) -> int:
         return x * 10
 
-    f_v2 = jafiz.cache(f.__wrapped__, directory=tmp_path, version="2")
+    f_v2 = jafiz.cache(negate, directory=tmp_path / "f", version="2")
     assert f(2) == 3
-    for other in (g, f_v2):
+    for other, expected in ((g, 20), (f_v2, -2)):
         other(2)
+        assert other.path(2).name == f.path(2).name
         shutil.copyfile(other.path(2), f.path(2))
-        with pytest.raises(jafiz.DigestMismatchError, match="argument_digest"):
-            f(2)
+        assert f(2) == expected
+
+
+def test_moving_function_keeps_explicit_directory_entries(tmp_path: Path) -> None:
+    directory = tmp_path / "results" / "simulation"
+
+    def simulate(x: int, scale: int = 2) -> int:
+        return x * scale
+
+    simulate.__module__ = "foo"
+    original = jafiz.cache(simulate, directory=directory, version="1")
+    assert original(3) == 6
+
+    def moved(x: int, scale: int = 2) -> int:
+        raise AssertionError("body should not execute on cache hit")
+
+    moved.__module__ = "bar"
+    moved.__qualname__ = "simulate"
+    relocated = jafiz.cache(moved, directory=directory, version="1")
+
+    assert relocated.path(3, scale=2) == original.path(3)
+    assert relocated.path(3).parent == directory / "1"
+    assert relocated.exists(3)
+    assert relocated(3) == 6
+
+
+def test_version_changes_directory_but_not_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def simulate(x: int) -> int:
+        calls.append("run")
+        return x
+
+    v1 = jafiz.cache(simulate, directory=tmp_path, version="1")
+    v2 = jafiz.cache(simulate, directory=tmp_path, version="2")
+    assert v1(1) == 1
+    assert v1.path(1).name == v2.path(1).name
+    assert v1.path(1).parent != v2.path(1).parent
+    assert not v2.exists(1)
+    assert v2(1) == 1
+    assert calls == ["run", "run"]
+
+    # Default directories still isolate unrelated functions with equal digests.
+    monkeypatch.chdir(tmp_path)
+
+    @jafiz.cache
+    def first(x: int) -> int:
+        return x + 1
+
+    @jafiz.cache
+    def second(x: int) -> int:
+        return x + 2
+
+    assert first(1) == 2
+    assert second(1) == 3
+    assert first.path(1).name == second.path(1).name
+    assert first.path(1).parent.parent == Path(
+        ".jafiz", f"{first.__module__}.{first.__qualname__}"
+    )
 
 
 @pytest.mark.parametrize("dangling", [False, True])

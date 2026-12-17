@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking change** — An explicit `directory` now identifies one
+  computation. Entries live under `<directory>/<version>/<digest>` without a
+  `<module>.<qualname>` level, so moving or renaming a function keeps its
+  cache. Without `directory`, entries go to `.jafiz/<module>.<qualname>`.
+  Functions that shared a root need distinct directories: reusing a directory
+  and version shares entries and `clear()`.
+- **Breaking change** — The call digest no longer includes the function
+  namespace or version. Existing entries are not found, so expect one cold
+  run. An entry copied from another directory or version for an equivalent
+  call is no longer detected as a mismatch.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

@@ -53,12 +53,12 @@ same entry. Removing ``@jafiz.cache`` leaves an ordinary Python function.
 Configuring and managing entries
 --------------------------------
 
-Configure the cache root, computation version, and non-semantic parameters with
+Configure the cache directory, computation version, and non-semantic parameters with
 keyword arguments on :func:`jafiz.cache`:
 
 .. code-block:: python
 
-   @jafiz.cache(directory="results", version="2", ignore=("workers", "verbose"))
+   @jafiz.cache(directory="results/simulate", version="2", ignore=("workers", "verbose"))
    def simulate(x, *, seed=42, workers=4, verbose=False):
        if verbose:
            print(f"running on {workers} workers")
@@ -95,7 +95,7 @@ you change the algorithm inside a cached function, bump ``version``:
 
 .. code-block:: python
 
-   @jafiz.cache(directory="results", version="3", ignore=("workers", "verbose"))
+   @jafiz.cache(directory="results/simulate", version="3", ignore=("workers", "verbose"))
    def simulate(x, *, seed=42, workers=4, verbose=False): ...
 
 Add ``.jafiz/`` (or your chosen cache directory) to ``.gitignore`` so local

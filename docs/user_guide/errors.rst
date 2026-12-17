@@ -39,7 +39,7 @@ All runtime domain errors raised deliberately by ``jafiz`` inherit from
    * - :exc:`~jafiz.DigestMismatchError`
      - ``JafizError``, ``ValueError``
      - An existing entry's ``argument_digest`` disagrees with the requested
-       call (for example a swapped file) or, for HDF5, its recomputed payload
+       call (for example a file swapped between calls) or, for HDF5, its recomputed payload
        hash disagrees with ``result_digest`` (tampered or corrupted content).
        A tampered PickleZip entry raises ``StorageFormatError`` instead.
    * - :exc:`~jafiz.CacheFileNotFoundError`

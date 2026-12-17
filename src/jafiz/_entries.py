@@ -33,12 +33,17 @@ class CacheInfo:
 
 @dataclass(frozen=True, slots=True)
 class CacheNamespace:
-    """A function's versioned directory within a cache root."""
+    """The versioned entries of one computation.
 
-    directory: Path
-    name: str
+    Entries live under ``<root>/<version>`` when ``name`` is ``None`` (an
+    explicit directory) and under ``<root>/<name>/<version>`` otherwise (the
+    default directory, namespaced by ``<module>.<qualname>``).
+    """
+
+    root: Path
     version: str
     backend: Backend
+    name: str | None = None
     suffix: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -59,24 +64,27 @@ class CacheNamespace:
         object.__setattr__(self, "suffix", suffix)
 
     @property
-    def _namespace_dir(self) -> Path:
-        return self.directory / self.name
+    def directory(self) -> Path:
+        """Directory holding every version of this computation."""
+        return self.root if self.name is None else self.root / self.name
 
     @property
     def _version_dir(self) -> Path:
-        return self._namespace_dir / self.version
+        return self.directory / self.version
 
     def _check_directory_links(self) -> None:
-        if self._namespace_dir.is_symlink() or self._version_dir.is_symlink():
+        # A directory the user supplied may be a symbolic link. Directories
+        # jafiz creates below it may not.
+        managed = [self._version_dir]
+        if self.name is not None:
+            managed.append(self.directory)
+        if any(path.is_symlink() for path in managed):
             raise StorageFormatError(
                 f"{self._version_dir}: refusing to use cache through symbolic link"
             )
 
     def entry(self, arguments: Mapping[str, Any]) -> "CacheEntry":
-        digest = _digest.digest_arguments(
-            arguments, namespace=self.name, version=self.version
-        )
-        return CacheEntry(self, digest)
+        return CacheEntry(self, _digest.digest_arguments(arguments))
 
     def info(self) -> CacheInfo:
         entries = 0
@@ -99,9 +107,7 @@ class CacheNamespace:
             raise StorageFormatError(
                 f"{ver_dir}: cache version path is not a directory"
             )
-        root = self.directory.resolve()
-        resolved = ver_dir.resolve()
-        if resolved.parent.parent != root:
+        if ver_dir.resolve().parent != self.directory.resolve():
             raise StorageFormatError(
                 f"{ver_dir}: cache directory escapes root {self.directory}"
             )

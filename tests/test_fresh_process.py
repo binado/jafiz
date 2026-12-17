@@ -53,13 +53,15 @@ def test_numpy_usage_does_not_import_jax(tmp_path: Path) -> None:
 
 
 def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
-    cache_dir = str(tmp_path / ".jafiz")
     first = run_fresh(
         f"""
+        import os
         import numpy as np
         import jafiz
 
-        @jafiz.cache(directory={cache_dir!r})
+        os.chdir({str(tmp_path)!r})
+
+        @jafiz.cache
         def mean_spectrum(signal, *, window=1024):
             frames = signal.reshape(-1, window)
             power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -70,6 +72,7 @@ def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
         path = mean_spectrum.path(signal)
         assert path.parent.name == "1"
         assert path.parent.parent.name == "__main__.mean_spectrum"
+        assert path.parent.parent.parent.name == ".jafiz"
         assert path.is_file()
         print(frequency.shape, power.shape, f"{{frequency.sum():.12g}}", f"{{power.sum():.12g}}")
         """,
@@ -77,10 +80,13 @@ def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
     )
     second = run_fresh(
         f"""
+        import os
         import numpy as np
         import jafiz
 
-        @jafiz.cache(directory={cache_dir!r})
+        os.chdir({str(tmp_path)!r})
+
+        @jafiz.cache
         def mean_spectrum(signal, *, window=1024):
             raise AssertionError("body should not execute on cache hit")
 

@@ -65,7 +65,7 @@ All three return a typed `CachedFunction[P, R]` that preserves `__wrapped__` and
 function metadata.
 
 ```python
-@jafiz.cache(directory="results", version="2", ignore=("workers", "verbose"))
+@jafiz.cache(directory="results/simulate", version="2", ignore=("workers", "verbose"))
 def simulate(x, *, seed=42, workers=4, verbose=False): ...
 
 
@@ -82,7 +82,7 @@ simulate.clear()
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `directory` | `".jafiz"` | Cache root shared by multiple functions (`str` or path-like). |
+| `directory` | `.jafiz/<module>.<qualname>` | Directory for one computation (`str` or path-like). Functions sharing a directory and version share entries. |
 | `version` | `"1"` | Explicit computation revision, a single safe path component. |
 | `ignore` | `()` | Parameter names excluded from the cache key; still passed to the function. |
 
@@ -107,25 +107,31 @@ names (not lambdas, generators, async functions, classes, bound methods, or
 
 ## Cache layout and invalidation
 
-By default, entries are stored under
+Entries are stored under `<directory>/<version>/<call-sha256>.zip`. Without an
+explicit `directory`, jafiz uses `.jafiz/<module>.<qualname>`:
 
 ```text
-<directory>/<module>.<qualname>/<version>/<call-sha256>.zip
-.jafiz/__main__.mean_spectrum/1/<digest>.zip
+.jafiz/__main__.mean_spectrum/1/<digest>.zip    # default
+results/simulate/2/<digest>.zip                 # directory="results/simulate", version="2"
 ```
+
+An explicit directory keeps its entries when you move or rename the function.
+A default directory changes with the function's module or name.
 
 - **You own invalidation.** Bump `version` whenever code, closure state,
   dependencies, or external data change in a way that affects results. Pass
   random seeds, PRNG keys, and other varying inputs explicitly. A filename
   string alone cannot detect changes to file contents.
-- **Namespace collisions.** Two notebooks sharing a cache root can both define
-  `__main__.simulate`. Use distinct `directory` roots or import uniquely named
-  functions from modules. The same applies to closures sharing a qualified name.
+- **One directory per computation.** Functions that share an explicit
+  `directory` and `version` share entries, so equivalent calls can return
+  another function's result and `clear()` removes both. With default
+  directories, two notebooks can both define `__main__.simulate`. Use distinct
+  directories or import uniquely named functions from modules. The same applies
+  to closures sharing a qualified name.
 - **Lifecycle.** Old versions remain on disk until cleared explicitly. There is
   no source hashing, dependency tracking, automatic expiry, or eviction.
-  `clear()` removes only matching entry files inside the function's
-  current version directory and preserves neighboring functions, other versions,
-  and unrelated files.
+  `clear()` removes only matching entry files inside `<directory>/<version>`
+  and preserves other versions and unrelated files.
 - **Concurrency.** Concurrent misses can run the same function more than once.
   The last successful atomic replacement wins.
 - **Git.** Add `.jafiz/` to `.gitignore` so local caches stay out of version
@@ -177,9 +183,9 @@ PickleZip accepts any picklable result. The table lists input hashing rules
 and the narrower set of results supported by the optional HDF5 backend.
 
 Arguments are bound once via `inspect.signature(f)` (without evaluating
-annotations or inspecting the body). The SHA-256 digest covers the function
-namespace, version, and non-ignored arguments in signature order using length
-framing. Equivalent calls—such as `f(1)`, `f(x=1)`, and `f(1, 2)`
+annotations or inspecting the body). The SHA-256 digest covers the
+non-ignored arguments in signature order using length framing. The directory
+and version select where the entry lives and are not part of the digest. Equivalent calls—such as `f(1)`, `f(x=1)`, and `f(1, 2)`
 for `def f(x, y=2)`—share an entry. Variadic `*args` and `**kwargs` are
 supported.
 
@@ -201,9 +207,11 @@ supported.
   fail with `ValueTypeError` and a nested path before execution. Writes go to a
   temporary file in the version directory and publish via atomic replacement so
   failed runs or serialization errors leave existing entries untouched. Corrupt
-  files, unknown format versions (`StorageFormatError`), swapped
-  entries (`DigestMismatchError`), and permission errors propagate without
-  silent recomputation. Calls, `refresh()`, `exists()`, and `invalidate()` reject
+  files, unknown format versions (`StorageFormatError`), entries swapped
+  between different calls (`DigestMismatchError`), and permission errors
+  propagate without silent recomputation. An entry copied from another
+  directory or version for an equivalent call has a matching digest and loads
+  as a hit, so keep computations in separate directories. Calls, `refresh()`, `exists()`, and `invalidate()` reject
   symbolic links at the namespace, version, or entry path.
 
 ## JAX arrays and random keys
@@ -258,14 +266,13 @@ result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
 
 Replace the `thunk` dependency and imports with `jafiz`. If you catch
 `ThunkError`, use `JafizError`. The default cache directory is now `.jafiz`.
-To reuse the default HDF5 cache from thunk 0.3, install `jafiz[hdf5]` and use
-`@jafiz.cache(directory=".thunk", backend=jafiz.HDF5Backend())`.
+Caches written by thunk use the old layout and digests, so expect one cold run.
 
 ### Migration from 0.2.x
 
 | 0.2.x workflow | Replacement |
 | --- | --- |
-| `thunk.cache(f, outdir="results/sim-v2")` | `jafiz.cache(f, directory="results", version="2")` with automatic function namespacing |
+| `thunk.cache(f, outdir="results/sim-v2")` | `jafiz.cache(f, directory="results/sim", version="2")` |
 | `thunk.cache(f, outdir=..., refresh=True)` | Call `f.refresh(...)` for each forced recomputation |
 | `Annotated[..., thunk.Skip()]` | `ignore=("parameter_name",)` |
 | `thunk.fn(f).flatten(...)` followed by `cached(...)` | Call the decorated function directly |
