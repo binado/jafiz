@@ -52,7 +52,7 @@ Where to start
 - :doc:`getting_started/index`: install ``jafiz`` and run your first cached
   computation.
 - :doc:`user_guide/index`: learn how caching, value hashing, storage backends,
-  optional JAX integration, error handling, and migration between releases work.
+  optional JAX integration, error handling, and migration from 0.2.x work.
 - :doc:`reference/index`: browse the public API reference.
 
 .. toctree::

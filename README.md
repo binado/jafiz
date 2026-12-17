@@ -262,41 +262,6 @@ result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
   and non-addressable arrays are rejected with an argument or nested path.
   Loading places arrays on JAX's default device without restoring sharding.
 
-## Migrating from 0.4
-
-`directory` now identifies one computation instead of a root shared by many
-functions. Entries live directly under `<directory>/<version>/`, and the call
-digest no longer includes the function name or version, so moving or renaming a
-function keeps its cache when the directory and version stay the same.
-
-If several functions shared one root, give each independent computation its own
-directory:
-
-```python
-# 0.4: both functions shared "results"
-@jafiz.cache(directory="results", version="2")
-def simulate(x): ...
-
-
-@jafiz.cache(directory="results")
-def analyse(x): ...
-
-
-# Now: one directory per computation
-@jafiz.cache(directory="results/simulate", version="2")
-def simulate(x): ...
-
-
-@jafiz.cache(directory="results/analyse")
-def analyse(x): ...
-```
-
-Reusing a directory and version for different computations returns the wrong
-results for equivalent calls, and `clear()` on one deletes the other's entries.
-Existing digests changed, so moving old files into the new layout does not
-migrate them. Expect one cold run after upgrading. Old directories are left
-untouched, and you can delete them once the new cache is warm.
-
 ## Migrating from thunk
 
 Replace the `thunk` dependency and imports with `jafiz`. If you catch
