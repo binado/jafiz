@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import numpy as np
 import pytest
 
-from jafiz import (
+from stashed import (
     DigestMismatchError,
     PickleZipBackend,
     StorageFormatError,

@@ -1,4 +1,4 @@
-"""Sphinx configuration for the jafiz documentation."""
+"""Sphinx configuration for the stashed documentation."""
 
 import sys
 import tomllib
@@ -12,7 +12,7 @@ with (ROOT / "pyproject.toml").open("rb") as project_file:
 
 project = project_metadata["name"]
 release = project_metadata["version"]
-copyright = "2026, jafiz contributors"
+copyright = "2026, stashed contributors"
 
 extensions = [
     "sphinx.ext.autodoc",

@@ -13,8 +13,8 @@ import h5py
 import numpy as np
 import pytest
 
-import jafiz
-from jafiz import _atomic, _digest
+import stashed
+from stashed import _atomic, _digest
 
 
 @dataclass(frozen=True)
@@ -29,27 +29,27 @@ def test_decorator_forms_and_metadata(
     monkeypatch.chdir(tmp_path)
     calls: list[int] = []
 
-    @jafiz.cache
+    @stashed.cache
     def bare(x: int) -> int:
         """Bare docstring."""
         calls.append(x)
         return x * 2
 
-    @jafiz.cache()
+    @stashed.cache()
     def empty_parens(x: int) -> int:
         return x * 3
 
-    @jafiz.cache(directory="results", version="2", ignore=("verbose",))
+    @stashed.cache(directory="results", version="2", ignore=("verbose",))
     def configured(x: int, *, verbose: bool = False) -> int:
         return x + 1
 
     def plain(x: int) -> int:
         return x - 1
 
-    wrapped = jafiz.cache(plain, directory=tmp_path / "wrapped", version="v1")
+    wrapped = stashed.cache(plain, directory=tmp_path / "wrapped", version="v1")
 
     for fn in (bare, empty_parens, configured, wrapped):
-        assert isinstance(fn, jafiz.CachedFunction)
+        assert isinstance(fn, stashed.CachedFunction)
 
     assert bare.__name__ == "bare"
     assert bare.__doc__ == "Bare docstring."
@@ -62,7 +62,7 @@ def test_decorator_forms_and_metadata(
     assert bare(4) == 8
     assert calls == [4]
     assert bare.path(4).parts[:3] == (
-        ".jafiz",
+        ".stashed",
         f"{bare.__module__}.{bare.__qualname__}",
         "1",
     )
@@ -74,7 +74,7 @@ def test_decorator_forms_and_metadata(
 
     # Reusable configured decorator with a generator passed to ignore. Default
     # directories keep the two functions apart.
-    shared = jafiz.cache(version="2", ignore=(k for k in ["debug"]))
+    shared = stashed.cache(version="2", ignore=(k for k in ["debug"]))
 
     @shared
     def first(x: int, debug: bool = False) -> int:
@@ -93,7 +93,7 @@ def test_decorator_forms_and_metadata(
 def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
     seen: list[tuple[Any, ...]] = []
 
-    @jafiz.cache(directory=tmp_path, ignore=("workers", "logger"))
+    @stashed.cache(directory=tmp_path, ignore=("workers", "logger"))
     def compute(
         x: int,
         y: int = 2,
@@ -127,7 +127,7 @@ def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
     # Ignoring variadic parameters works as whole parameters.
     vcalls = 0
 
-    @jafiz.cache(directory=tmp_path, ignore=("args", "kwargs"))
+    @stashed.cache(directory=tmp_path, ignore=("args", "kwargs"))
     def var_ignored(x: int, *args: object, **kwargs: object) -> int:
         nonlocal vcalls
         vcalls += 1
@@ -141,7 +141,7 @@ def test_equivalent_calls_ignore_and_variadics(tmp_path: Path) -> None:
 def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None:
     calls = 0
 
-    @jafiz.cache(directory=tmp_path)
+    @stashed.cache(directory=tmp_path)
     def run(x: Any, cfg: Any = None) -> int:
         nonlocal calls
         calls += 1
@@ -165,10 +165,10 @@ def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None
     assert run(arr, Config(1.0, ("a",))) == 6
 
     # Different version misses; different directory misses.
-    same_name_v2 = jafiz.cache(run.__wrapped__, directory=tmp_path, version="2")
+    same_name_v2 = stashed.cache(run.__wrapped__, directory=tmp_path, version="2")
     assert same_name_v2(arr, Config(1.0, ("a",))) == 7
 
-    @jafiz.cache(directory=tmp_path / "other")
+    @stashed.cache(directory=tmp_path / "other")
     def other(x: Any, cfg: Any = None) -> int:
         return 99
 
@@ -176,7 +176,7 @@ def test_hit_miss_discrimination_and_array_normalization(tmp_path: Path) -> None
 
 
 def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> None:
-    @jafiz.cache(directory=tmp_path)
+    @stashed.cache(directory=tmp_path)
     def tricky(
         self: int,
         directory: str,
@@ -224,7 +224,7 @@ def test_control_names_do_not_collide_with_wrapped_params(tmp_path: Path) -> Non
 def test_numpy_scalar_arguments_and_reduction_results(tmp_path: Path) -> None:
     calls = 0
 
-    @jafiz.cache(directory=tmp_path)
+    @stashed.cache(directory=tmp_path)
     def average(x: np.ndarray, offset: np.float32) -> np.float32:
         nonlocal calls
         calls += 1
@@ -241,7 +241,7 @@ def test_numpy_scalar_arguments_and_reduction_results(tmp_path: Path) -> None:
 def test_none_is_a_valid_cached_result(tmp_path: Path) -> None:
     calls = 0
 
-    @jafiz.cache(directory=tmp_path)
+    @stashed.cache(directory=tmp_path)
     def side_effect_free(x: int) -> None:
         nonlocal calls
         calls += 1
@@ -255,7 +255,7 @@ def test_none_is_a_valid_cached_result(tmp_path: Path) -> None:
 def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
     calls = 0
 
-    @jafiz.cache(directory=tmp_path, ignore=("required_ignored",))
+    @stashed.cache(directory=tmp_path, ignore=("required_ignored",))
     def f(x: Any, required_ignored: Any) -> Any:
         nonlocal calls
         calls += 1
@@ -273,12 +273,12 @@ def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
 
     # Unsupported inputs fail before executing the body.
     calls = 0
-    with pytest.raises(jafiz.ValueTypeError, match=r"x\[0\]:"):
+    with pytest.raises(stashed.ValueTypeError, match=r"x\[0\]:"):
         f([object()], "ok")
     assert calls == 0
 
     # Unsupported output leaves no entry on disk.
-    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
+    @stashed.cache(backend=stashed.HDF5Backend(), directory=tmp_path)
     def bad_output(kind: str) -> Any:
         if kind == "obj":
             return object()
@@ -287,7 +287,7 @@ def test_invalid_calls_and_unsupported_values(tmp_path: Path) -> None:
         return [1]
 
     for kind in ("obj", "dc"):
-        with pytest.raises(jafiz.ValueTypeError, match="result"):
+        with pytest.raises(stashed.ValueTypeError, match="result"):
             bad_output(kind)
         assert not bad_output.exists(kind)
         assert not bad_output.path(kind).exists()
@@ -298,7 +298,7 @@ def test_path_exists_refresh_and_clear(
 ) -> None:
     count = 0
 
-    @jafiz.cache(directory=tmp_path, version="1")
+    @stashed.cache(directory=tmp_path, version="1")
     def f(x: int) -> int:
         nonlocal count
         count += 1
@@ -341,10 +341,10 @@ def test_path_exists_refresh_and_clear(
     assert f(2) == 22  # sibling untouched by refresh
 
     # Sibling version, other directory, unrelated files, subdirs, and symlinks survive clear().
-    f_v2 = jafiz.cache(f.__wrapped__, directory=tmp_path, version="2")
+    f_v2 = stashed.cache(f.__wrapped__, directory=tmp_path, version="2")
     assert f_v2(1) == 14
 
-    @jafiz.cache(directory=tmp_path / "sibling", version="1")
+    @stashed.cache(directory=tmp_path / "sibling", version="1")
     def sibling(x: int) -> int:
         return x
 
@@ -384,7 +384,7 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
     victim = outside / ("0" * 64 + ".zip")
     victim.write_text("do not delete")
 
-    @jafiz.cache(directory=root, version="1")
+    @stashed.cache(directory=root, version="1")
     def f(x: int) -> int:
         return x
 
@@ -392,7 +392,7 @@ def test_clear_refuses_symlinks_escaping_root(tmp_path: Path) -> None:
     ver_dir.parent.mkdir(parents=True)
     ver_dir.symlink_to(outside)
 
-    with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
+    with pytest.raises(stashed.StorageFormatError, match="symbolic link"):
         f.clear()
     assert victim.is_file()
 
@@ -403,11 +403,11 @@ def test_cache_refuses_symlinked_directories(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    @jafiz.cache
+    @stashed.cache
     def f(x: int) -> int:
         return x + 1
 
-    @jafiz.cache
+    @stashed.cache
     def g(x: int) -> int:
         return x + 2
 
@@ -421,7 +421,7 @@ def test_cache_refuses_symlinked_directories(
         f_dir.symlink_to(g_dir, target_is_directory=True)
 
     for operation in (f, f.refresh, f.exists):
-        with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
+        with pytest.raises(stashed.StorageFormatError, match="symbolic link"):
             operation(1)
     assert g(1) == 3
 
@@ -432,7 +432,7 @@ def test_explicit_directory_may_be_a_symbolic_link(tmp_path: Path) -> None:
     link = tmp_path / "results"
     link.symlink_to(scratch, target_is_directory=True)
 
-    @jafiz.cache(directory=link)
+    @stashed.cache(directory=link)
     def f(x: int) -> int:
         return x + 1
 
@@ -453,15 +453,15 @@ def test_entries_copied_between_computations_are_not_detected(
 ) -> None:
     # The call digest no longer covers the directory or version, so an entry
     # copied from another computation with equivalent arguments loads as a hit.
-    @jafiz.cache(directory=tmp_path / "f")
+    @stashed.cache(directory=tmp_path / "f")
     def f(x: int) -> int:
         return x + 1
 
-    @jafiz.cache(directory=tmp_path / "g")
+    @stashed.cache(directory=tmp_path / "g")
     def g(x: int) -> int:
         return x * 10
 
-    f_v2 = jafiz.cache(negate, directory=tmp_path / "f", version="2")
+    f_v2 = stashed.cache(negate, directory=tmp_path / "f", version="2")
     assert f(2) == 3
     for other, expected in ((g, 20), (f_v2, -2)):
         other(2)
@@ -477,7 +477,7 @@ def test_moving_function_keeps_explicit_directory_entries(tmp_path: Path) -> Non
         return x * scale
 
     simulate.__module__ = "foo"
-    original = jafiz.cache(simulate, directory=directory, version="1")
+    original = stashed.cache(simulate, directory=directory, version="1")
     assert original(3) == 6
 
     def moved(x: int, scale: int = 2) -> int:
@@ -485,7 +485,7 @@ def test_moving_function_keeps_explicit_directory_entries(tmp_path: Path) -> Non
 
     moved.__module__ = "bar"
     moved.__qualname__ = "simulate"
-    relocated = jafiz.cache(moved, directory=directory, version="1")
+    relocated = stashed.cache(moved, directory=directory, version="1")
 
     assert relocated.path(3, scale=2) == original.path(3)
     assert relocated.path(3).parent == directory / "1"
@@ -502,8 +502,8 @@ def test_version_changes_directory_but_not_digest(
         calls.append("run")
         return x
 
-    v1 = jafiz.cache(simulate, directory=tmp_path, version="1")
-    v2 = jafiz.cache(simulate, directory=tmp_path, version="2")
+    v1 = stashed.cache(simulate, directory=tmp_path, version="1")
+    v2 = stashed.cache(simulate, directory=tmp_path, version="2")
     assert v1(1) == 1
     assert v1.path(1).name == v2.path(1).name
     assert v1.path(1).parent != v2.path(1).parent
@@ -514,11 +514,11 @@ def test_version_changes_directory_but_not_digest(
     # Default directories still isolate unrelated functions with equal digests.
     monkeypatch.chdir(tmp_path)
 
-    @jafiz.cache
+    @stashed.cache
     def first(x: int) -> int:
         return x + 1
 
-    @jafiz.cache
+    @stashed.cache
     def second(x: int) -> int:
         return x + 2
 
@@ -526,7 +526,7 @@ def test_version_changes_directory_but_not_digest(
     assert second(1) == 3
     assert first.path(1).name == second.path(1).name
     assert first.path(1).parent.parent == Path(
-        ".jafiz", f"{first.__module__}.{first.__qualname__}"
+        ".stashed", f"{first.__module__}.{first.__qualname__}"
     )
 
 
@@ -534,7 +534,7 @@ def test_version_changes_directory_but_not_digest(
 def test_entry_symlinks_are_never_followed(tmp_path: Path, dangling: bool) -> None:
     calls = 0
 
-    @jafiz.cache(directory=tmp_path)
+    @stashed.cache(directory=tmp_path)
     def f(x: int) -> int:
         nonlocal calls
         calls += 1
@@ -549,7 +549,7 @@ def test_entry_symlinks_are_never_followed(tmp_path: Path, dangling: bool) -> No
     entry.symlink_to(target)
 
     for operation in (f, f.refresh, f.exists, f.invalidate):
-        with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
+        with pytest.raises(stashed.StorageFormatError, match="symbolic link"):
             operation(1)
     assert calls == 1
     assert entry.is_symlink()
@@ -561,7 +561,7 @@ def test_failures_preserve_existing_entries(
 ) -> None:
     mode = "ok"
 
-    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
+    @stashed.cache(backend=stashed.HDF5Backend(), directory=tmp_path)
     def f(x: int) -> Any:
         if mode == "raise":
             raise RuntimeError("boom")
@@ -573,7 +573,7 @@ def test_failures_preserve_existing_entries(
     path = f.path(1)
     original = path.read_bytes()
 
-    for next_mode, err in [("raise", RuntimeError), ("bad", jafiz.ValueTypeError)]:
+    for next_mode, err in [("raise", RuntimeError), ("bad", stashed.ValueTypeError)]:
         mode = next_mode
         with pytest.raises(err):
             f.refresh(1)
@@ -608,7 +608,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 ) -> None:
     calls = 0
 
-    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
+    @stashed.cache(backend=stashed.HDF5Backend(), directory=tmp_path)
     def f(x: int) -> int:
         nonlocal calls
         calls += 1
@@ -624,26 +624,26 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 
     # Swapped file -> DigestMismatchError.
     shutil.copyfile(p2, p1)
-    with pytest.raises(jafiz.DigestMismatchError):
+    with pytest.raises(stashed.DigestMismatchError):
         f(1)
 
     # Corrupted payload -> DigestMismatchError.
     p1.write_bytes(good1)
     with h5py.File(p1, "r+") as h:
         h["result"].attrs["value"] = "999"
-    with pytest.raises(jafiz.DigestMismatchError):
+    with pytest.raises(stashed.DigestMismatchError):
         f(1)
 
     # Unknown format version -> StorageFormatError.
     p1.write_bytes(good1)
     with h5py.File(p1, "r+") as h:
         h.attrs["format_version"] = 99
-    with pytest.raises(jafiz.StorageFormatError):
+    with pytest.raises(stashed.StorageFormatError):
         f(1)
 
     # Non-HDF5 bytes -> StorageFormatError.
     p1.write_text("garbage")
-    with pytest.raises(jafiz.StorageFormatError):
+    with pytest.raises(stashed.StorageFormatError):
         f(1)
 
     # Directory at entry path -> IsADirectoryError.
@@ -656,7 +656,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
     # Non-regular file (FIFO) -> StorageFormatError.
     if hasattr(os, "mkfifo"):
         os.mkfifo(p1)
-        with pytest.raises(jafiz.StorageFormatError, match="regular file"):
+        with pytest.raises(stashed.StorageFormatError, match="regular file"):
             f(1)
         p1.unlink()
 
@@ -686,7 +686,7 @@ def test_corruption_swapped_files_and_os_errors_do_not_recompute(
 def test_digest_computed_once_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @jafiz.cache(backend=jafiz.HDF5Backend(), directory=tmp_path)
+    @stashed.cache(backend=stashed.HDF5Backend(), directory=tmp_path)
     def mutates(x: np.ndarray) -> int:
         x[0] = 99
         return 1
@@ -731,7 +731,7 @@ def test_unresolved_annotations_are_never_evaluated(
         "    return x + y\n"
     )
     exec(compile(source, "<test annotations>", "exec", dont_inherit=True), ns)
-    cached = jafiz.cache(ns["f"], directory=tmp_path)
+    cached = stashed.cache(ns["f"], directory=tmp_path)
     assert cached(3) == 5
     assert cached(3) == 5
 
@@ -757,7 +757,7 @@ def test_decoration_validation_errors(tmp_path: Path) -> None:
         return x
 
     wrapped_async = functools.wraps(async_fn)(lambda x: x)
-    already = jafiz.cache(sync_fn, directory=tmp_path)
+    already = stashed.cache(sync_fn, directory=tmp_path)
 
     for bad_target in [
         123,
@@ -773,10 +773,10 @@ def test_decoration_validation_errors(tmp_path: Path) -> None:
         wrapped_async,
     ]:
         with pytest.raises(TypeError):
-            jafiz.cache(bad_target, directory=tmp_path)  # ty: ignore[no-matching-overload]
+            stashed.cache(bad_target, directory=tmp_path)  # ty: ignore[no-matching-overload]
 
     with pytest.raises(ValueError, match="lambda"):
-        jafiz.cache(lambda x: x, directory=tmp_path)
+        stashed.cache(lambda x: x, directory=tmp_path)
 
     for bad_ver in [
         "",
@@ -791,35 +791,35 @@ def test_decoration_validation_errors(tmp_path: Path) -> None:
         "a:b",
     ]:
         with pytest.raises(ValueError, match="version"):
-            jafiz.cache(sync_fn, directory=tmp_path, version=bad_ver)
+            stashed.cache(sync_fn, directory=tmp_path, version=bad_ver)
 
     for bad_ver_type in [1, True, None]:
         with pytest.raises(TypeError, match="version"):
-            jafiz.cache(sync_fn, directory=tmp_path, version=bad_ver_type)  # ty: ignore[no-matching-overload]
+            stashed.cache(sync_fn, directory=tmp_path, version=bad_ver_type)  # ty: ignore[no-matching-overload]
 
     with pytest.raises(TypeError, match="ignore"):
-        jafiz.cache(sync_fn, directory=tmp_path, ignore="x")
+        stashed.cache(sync_fn, directory=tmp_path, ignore="x")
     with pytest.raises(TypeError, match="ignore"):
-        jafiz.cache(sync_fn, directory=tmp_path, ignore=[1])  # ty: ignore[no-matching-overload]
+        stashed.cache(sync_fn, directory=tmp_path, ignore=[1])  # ty: ignore[no-matching-overload]
     with pytest.raises(ValueError, match="missing"):
-        jafiz.cache(sync_fn, directory=tmp_path, ignore=("missing",))
+        stashed.cache(sync_fn, directory=tmp_path, ignore=("missing",))
 
     for bad_dir in ["", "bad\x00dir"]:
         with pytest.raises(ValueError, match="directory"):
-            jafiz.cache(sync_fn, directory=bad_dir)
+            stashed.cache(sync_fn, directory=bad_dir)
     with pytest.raises(TypeError, match="directory"):
-        jafiz.cache(sync_fn, directory=123)  # ty: ignore[no-matching-overload]
+        stashed.cache(sync_fn, directory=123)  # ty: ignore[no-matching-overload]
 
     def tampered(x: int) -> int:
         return x
 
     tampered.__qualname__ = "../escape"
     with pytest.raises(ValueError, match="__qualname__"):
-        jafiz.cache(tampered, directory=tmp_path)
+        stashed.cache(tampered, directory=tmp_path)
 
     def tampered_mod(x: int) -> int:
         return x
 
     tampered_mod.__module__ = "../escape"
     with pytest.raises(ValueError, match="__module__"):
-        jafiz.cache(tampered_mod, directory=tmp_path)
+        stashed.cache(tampered_mod, directory=tmp_path)

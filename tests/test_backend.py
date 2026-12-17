@@ -3,10 +3,10 @@ from typing import Any
 
 import pytest
 
-import jafiz
+import stashed
 
 
-class AlternateFormat(jafiz.PickleZipBackend):
+class AlternateFormat(stashed.PickleZipBackend):
     suffix = ".alternate.zip"
 
 
@@ -14,11 +14,11 @@ def test_backend_scopes_entry_operations(tmp_path: Path) -> None:
     def compute(x: int) -> int:
         return x
 
-    default = jafiz.cache(compute, directory=tmp_path)
-    explicit = jafiz.cache(
-        compute, directory=tmp_path, backend=jafiz.PickleZipBackend()
+    default = stashed.cache(compute, directory=tmp_path)
+    explicit = stashed.cache(
+        compute, directory=tmp_path, backend=stashed.PickleZipBackend()
     )
-    alternate = jafiz.cache(compute, directory=tmp_path, backend=AlternateFormat())
+    alternate = stashed.cache(compute, directory=tmp_path, backend=AlternateFormat())
     assert default.path(1).suffix == ".zip"
     assert default(1) == 1
     assert explicit.exists(1)
@@ -36,14 +36,14 @@ def test_backend_scopes_entry_operations(tmp_path: Path) -> None:
 
 
 def test_unsafe_backend_suffix(tmp_path: Path) -> None:
-    class UnsafeFormat(jafiz.PickleZipBackend):
+    class UnsafeFormat(stashed.PickleZipBackend):
         suffix = ".data/../../other"
 
     def compute() -> None:
         pass
 
     with pytest.raises(ValueError, match="backend suffix"):
-        jafiz.cache(compute, directory=tmp_path, backend=UnsafeFormat())
+        stashed.cache(compute, directory=tmp_path, backend=UnsafeFormat())
 
 
 def _compute() -> None:
@@ -51,11 +51,11 @@ def _compute() -> None:
 
 
 @pytest.mark.parametrize(
-    "backend", [jafiz.PickleZipBackend, None, "zip", object()], ids=repr
+    "backend", [stashed.PickleZipBackend, None, "zip", object()], ids=repr
 )
 def test_invalid_backend_raises_at_decoration(tmp_path: Path, backend: Any) -> None:
     with pytest.raises(TypeError, match="backend must be an instance"):
-        jafiz.cache(_compute, directory=tmp_path, backend=backend)
+        stashed.cache(_compute, directory=tmp_path, backend=backend)
 
 
 def test_non_string_backend_suffix_raises_at_decoration(tmp_path: Path) -> None:
@@ -67,18 +67,18 @@ def test_non_string_backend_suffix_raises_at_decoration(tmp_path: Path) -> None:
         def read_entry(self, path: Path, digest: str, /) -> Any: ...
 
     with pytest.raises(TypeError, match="suffix must be a str"):
-        jafiz.cache(_compute, directory=tmp_path, backend=BadSuffix())
+        stashed.cache(_compute, directory=tmp_path, backend=BadSuffix())
 
 
 def test_entry_deleted_before_read_is_a_miss(tmp_path: Path) -> None:
     calls = 0
 
-    class DeletedBeforeRead(jafiz.PickleZipBackend):
+    class DeletedBeforeRead(stashed.PickleZipBackend):
         def read_entry(self, path: Path, expected_argument_digest: str, /) -> object:
             path.unlink()
             return super().read_entry(path, expected_argument_digest)
 
-    @jafiz.cache(directory=tmp_path, backend=DeletedBeforeRead())
+    @stashed.cache(directory=tmp_path, backend=DeletedBeforeRead())
     def compute() -> int:
         nonlocal calls
         calls += 1
@@ -91,11 +91,11 @@ def test_entry_deleted_before_read_is_a_miss(tmp_path: Path) -> None:
 def test_other_file_not_found_from_backend_is_not_a_miss(tmp_path: Path) -> None:
     calls = 0
 
-    class SidecarMissing(jafiz.PickleZipBackend):
+    class SidecarMissing(stashed.PickleZipBackend):
         def read_entry(self, path: Path, expected_argument_digest: str, /) -> object:
             raise FileNotFoundError("sidecar")
 
-    @jafiz.cache(directory=tmp_path, backend=SidecarMissing())
+    @stashed.cache(directory=tmp_path, backend=SidecarMissing())
     def compute() -> int:
         nonlocal calls
         calls += 1
@@ -104,5 +104,5 @@ def test_other_file_not_found_from_backend_is_not_a_miss(tmp_path: Path) -> None
     compute()
     with pytest.raises(FileNotFoundError, match="sidecar") as error:
         compute()
-    assert not isinstance(error.value, jafiz.CacheFileNotFoundError)
+    assert not isinstance(error.value, stashed.CacheFileNotFoundError)
     assert calls == 1

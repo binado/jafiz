@@ -7,7 +7,7 @@ from typing import Any
 import h5py
 import numpy as np
 
-import jafiz
+import stashed
 
 FIXTURE = Path(__file__).parent / "fixtures" / "e471b46.h5"
 
@@ -27,8 +27,8 @@ CURRENT_DIGEST = "12119be336b72f407451e08e0a215110a0d9cc0ec2422a84935db6f12f1b8a
 def test_existing_entry_and_new_digests(tmp_path: Path) -> None:
     # Use a stable namespace independent of pytest's import mode.
     spectrum.__module__ = "example"
-    cached = jafiz.cache(
-        spectrum, directory=tmp_path, version="2", backend=jafiz.HDF5Backend()
+    cached = stashed.cache(
+        spectrum, directory=tmp_path, version="2", backend=stashed.HDF5Backend()
     )
     x = np.arange(3, dtype=np.int32)
     path = cached.path(x)
@@ -39,7 +39,7 @@ def test_existing_entry_and_new_digests(tmp_path: Path) -> None:
         original_attrs = dict(original.attrs)
 
     # The storage format is unchanged: the old file still reads with its digest.
-    restored = jafiz.HDF5Backend().read_entry(FIXTURE, old_digest)
+    restored = stashed.HDF5Backend().read_entry(FIXTURE, old_digest)
     assert restored["a/b"] == spectrum(x)["a/b"]
     scalar, numbers, letters = restored["data"]
     assert type(scalar) is np.float32 and scalar == 2.5
@@ -53,7 +53,7 @@ def test_existing_entry_and_new_digests(tmp_path: Path) -> None:
     shutil.copyfile(FIXTURE, old_path)
     assert not cached.exists(x)
 
-    default = jafiz.cache(spectrum, directory=tmp_path, version="2")
+    default = stashed.cache(spectrum, directory=tmp_path, version="2")
     assert default.path(x) == path.with_suffix(".zip")
     default(x)
     default.clear()

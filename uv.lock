@@ -295,63 +295,6 @@ wheels = [
 ]
 
 [[package]]
-name = "jafiz"
-version = "0.4.0"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy" },
-]
-
-[package.optional-dependencies]
-hdf5 = [
-    { name = "h5py" },
-]
-jax = [
-    { name = "jax" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "h5py" },
-    { name = "jax" },
-    { name = "prek" },
-    { name = "pytest" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-docs = [
-    { name = "pydata-sphinx-theme" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
-]
-test = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.16.0" },
-    { name = "jax", marker = "extra == 'jax'", specifier = ">=0.11.2" },
-    { name = "numpy", specifier = ">=2.5.3" },
-]
-provides-extras = ["hdf5", "jax"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "h5py", specifier = ">=3.16.0" },
-    { name = "jax", specifier = ">=0.11.2" },
-    { name = "prek", specifier = ">=0.5.3" },
-    { name = "pytest", specifier = ">=9.1.1" },
-    { name = "ruff", specifier = ">=0.16.0" },
-    { name = "ty", specifier = ">=0.0.83" },
-]
-docs = [
-    { name = "pydata-sphinx-theme", specifier = ">=0.21.0" },
-    { name = "sphinx", specifier = ">=8.2" },
-]
-test = [{ name = "pytest", specifier = ">=9.1.1" }]
-
-[[package]]
 name = "jax"
 version = "0.11.2"
 source = { registry = "https://pypi.org/simple" }
@@ -984,6 +927,63 @@ sdist = { url = "https://files.pythonhosted.org/packages/3b/44/6716b257b0aa6bfd5
 wheels = [
     { url = "https://files.pythonhosted.org/packages/52/a7/d2782e4e3f77c8450f727ba74a8f12756d5ba823d81b941f1b04da9d033a/sphinxcontrib_serializinghtml-2.0.0-py3-none-any.whl", hash = "sha256:6e2cb0eef194e10c27ec0023bfeb25badbbb5868244cf5bc5bdc04e4464bf331", size = 92072, upload-time = "2024-07-29T01:10:08.203Z" },
 ]
+
+[[package]]
+name = "stashed"
+version = "0.4.0"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+hdf5 = [
+    { name = "h5py" },
+]
+jax = [
+    { name = "jax" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "h5py" },
+    { name = "jax" },
+    { name = "prek" },
+    { name = "pytest" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+docs = [
+    { name = "pydata-sphinx-theme" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+]
+test = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.16.0" },
+    { name = "jax", marker = "extra == 'jax'", specifier = ">=0.11.2" },
+    { name = "numpy", specifier = ">=2.5.3" },
+]
+provides-extras = ["hdf5", "jax"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "h5py", specifier = ">=3.16.0" },
+    { name = "jax", specifier = ">=0.11.2" },
+    { name = "prek", specifier = ">=0.5.3" },
+    { name = "pytest", specifier = ">=9.1.1" },
+    { name = "ruff", specifier = ">=0.16.0" },
+    { name = "ty", specifier = ">=0.0.83" },
+]
+docs = [
+    { name = "pydata-sphinx-theme", specifier = ">=0.21.0" },
+    { name = "sphinx", specifier = ">=8.2" },
+]
+test = [{ name = "pytest", specifier = ">=9.1.1" }]
 
 [[package]]
 name = "ty"

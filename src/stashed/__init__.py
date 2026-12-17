@@ -8,13 +8,13 @@ from ._entries import CacheInfo
 from ._errors import (
     CacheFileNotFoundError,
     DigestMismatchError,
-    JafizError,
+    StashedError,
     StorageFormatError,
     ValueTypeError,
 )
 from ._pickle_zip import PickleZipBackend
 
-__version__ = version("jafiz")
+__version__ = version("stashed")
 
 __all__ = [
     "Backend",
@@ -25,7 +25,7 @@ __all__ = [
     "HDF5Backend",
     "PickleZipBackend",
     "StorageFormatError",
-    "JafizError",
+    "StashedError",
     "ValueTypeError",
     "__version__",
     "cache",

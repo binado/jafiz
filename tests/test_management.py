@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-import jafiz
+import stashed
 
 
 def test_invalidate_removes_only_the_matching_entry(tmp_path: Path) -> None:
     calls = 0
     cache_dir = tmp_path / "cache"
 
-    @jafiz.cache(directory=cache_dir, ignore=("cache_info",))
+    @stashed.cache(directory=cache_dir, ignore=("cache_info",))
     def f(self: int, *, invalidate: int = 2, cache_info: object = None) -> int:
         nonlocal calls
         calls += 1
@@ -34,7 +34,7 @@ def test_invalidate_removes_only_the_matching_entry(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFO support")
 def test_invalidate_rejects_special_files(tmp_path: Path) -> None:
-    @jafiz.cache(directory=tmp_path)
+    @stashed.cache(directory=tmp_path)
     def f(x: int) -> int:
         return x
 
@@ -42,11 +42,11 @@ def test_invalidate_rejects_special_files(tmp_path: Path) -> None:
     entry.parent.mkdir(parents=True)
     os.mkfifo(entry)
 
-    with pytest.raises(jafiz.StorageFormatError, match="regular file"):
+    with pytest.raises(stashed.StorageFormatError, match="regular file"):
         f.invalidate(1)
 
     assert entry.exists()
-    assert f.cache_info() == jafiz.CacheInfo(entries=0, size_bytes=0)
+    assert f.cache_info() == stashed.CacheInfo(entries=0, size_bytes=0)
     f.clear()
     assert entry.exists()
 
@@ -54,20 +54,20 @@ def test_invalidate_rejects_special_files(tmp_path: Path) -> None:
 def test_cache_info_counts_current_version_entry_files(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
 
-    @jafiz.cache(directory=cache_dir)
+    @stashed.cache(directory=cache_dir)
     def f(x: int) -> int:
         return x + 1
 
-    empty = jafiz.CacheInfo(entries=0, size_bytes=0)
+    empty = stashed.CacheInfo(entries=0, size_bytes=0)
     assert f.cache_info() == empty
     assert not cache_dir.exists()
 
     assert f(1) == 2
     assert f(2) == 3
-    other_version = jafiz.cache(f.__wrapped__, directory=cache_dir, version="2")
+    other_version = stashed.cache(f.__wrapped__, directory=cache_dir, version="2")
     assert other_version(1) == 2
 
-    @jafiz.cache(directory=tmp_path / "other")
+    @stashed.cache(directory=tmp_path / "other")
     def other_function(x: int) -> int:
         return x
 
@@ -81,7 +81,7 @@ def test_cache_info_counts_current_version_entry_files(tmp_path: Path) -> None:
     f.path(2).write_bytes(b"damaged cache entry")
 
     info = f.cache_info()
-    assert info == jafiz.CacheInfo(
+    assert info == stashed.CacheInfo(
         entries=2, size_bytes=f.path(1).stat().st_size + f.path(2).stat().st_size
     )
     with pytest.raises(FrozenInstanceError):
@@ -95,7 +95,7 @@ def test_cache_info_counts_current_version_entry_files(tmp_path: Path) -> None:
 
 
 def test_management_rejects_symbolic_link_version_directory(tmp_path: Path) -> None:
-    @jafiz.cache(directory=tmp_path / "cache")
+    @stashed.cache(directory=tmp_path / "cache")
     def f(x: int) -> int:
         return x
 
@@ -107,8 +107,8 @@ def test_management_rejects_symbolic_link_version_directory(tmp_path: Path) -> N
     entry.parent.parent.mkdir(parents=True)
     entry.parent.symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
+    with pytest.raises(stashed.StorageFormatError, match="symbolic link"):
         f.cache_info()
-    with pytest.raises(jafiz.StorageFormatError, match="symbolic link"):
+    with pytest.raises(stashed.StorageFormatError, match="symbolic link"):
         f.invalidate(1)
     assert target.read_bytes() == b"keep"

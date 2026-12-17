@@ -17,7 +17,7 @@ __all__ = ["cache", "CachedFunction"]
 type PathLike = str | os.PathLike[str]
 
 _SAFE_VERSION = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
-_DEFAULT_ROOT = Path(".jafiz")
+_DEFAULT_ROOT = Path(".stashed")
 
 
 def _validate_directory(directory: PathLike) -> Path:
@@ -63,12 +63,12 @@ def _build_namespace(function: Any) -> str:
     if not isinstance(qualname, str) or not qualname:
         raise ValueError("cached function must have a stable __qualname__")
     if getattr(function, "__name__", None) == "<lambda>":
-        raise ValueError("jafiz.cache does not support lambda functions")
+        raise ValueError("stashed.cache does not support lambda functions")
     if not all(part.isidentifier() for part in module.split(".")):
         raise ValueError(f"unsafe or unstable function __module__: {module!r}")
     qual_parts = qualname.split(".")
     if "<lambda>" in qual_parts:
-        raise ValueError("jafiz.cache does not support lambda functions")
+        raise ValueError("stashed.cache does not support lambda functions")
     if not all(part == "<locals>" or part.isidentifier() for part in qual_parts):
         raise ValueError(f"unsafe or unstable function __qualname__: {qualname!r}")
     namespace = f"{module}.{qualname}"
@@ -86,34 +86,34 @@ def _build_namespace(function: Any) -> str:
 def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
     if not callable(function):
         raise TypeError(
-            f"jafiz.cache expects a callable, got {type(function).__name__}"
+            f"stashed.cache expects a callable, got {type(function).__name__}"
         )
     if isinstance(function, type):
-        raise TypeError("jafiz.cache does not support classes")
+        raise TypeError("stashed.cache does not support classes")
     if isinstance(function, CachedFunction):
-        raise TypeError("jafiz.cache target is already a CachedFunction")
+        raise TypeError("stashed.cache target is already a CachedFunction")
     if inspect.ismethod(function):
-        raise TypeError("jafiz.cache does not support bound methods")
+        raise TypeError("stashed.cache does not support bound methods")
     if inspect.isbuiltin(function):
-        raise TypeError("jafiz.cache does not support built-in callables")
+        raise TypeError("stashed.cache does not support built-in callables")
     if not inspect.isroutine(function):
         raise TypeError(
-            "jafiz.cache requires a synchronous Python function, "
+            "stashed.cache requires a synchronous Python function, "
             f"got {type(function).__name__}"
         )
     unwrapped = inspect.unwrap(function)
     if not inspect.isfunction(unwrapped):
         raise TypeError(
-            "jafiz.cache requires a synchronous Python function, "
+            "stashed.cache requires a synchronous Python function, "
             f"got {type(function).__name__}"
         )
     for target in (function, unwrapped):
         if inspect.iscoroutinefunction(target):
-            raise TypeError("jafiz.cache does not support async functions")
+            raise TypeError("stashed.cache does not support async functions")
         if inspect.isgeneratorfunction(target):
-            raise TypeError("jafiz.cache does not support generator functions")
+            raise TypeError("stashed.cache does not support generator functions")
         if inspect.isasyncgenfunction(target):
-            raise TypeError("jafiz.cache does not support async generator functions")
+            raise TypeError("stashed.cache does not support async generator functions")
     try:
         if sys.version_info >= (3, 14):
             from annotationlib import Format
@@ -130,7 +130,7 @@ def _validate_target(function: Any) -> tuple[inspect.Signature, str]:
 class CachedFunction[**P, R]:
     """A synchronous Python function wrapped with persistent disk memoization.
 
-    Instances are created by :func:`jafiz.cache` and preserve ``__wrapped__``
+    Instances are created by :func:`stashed.cache` and preserve ``__wrapped__``
     along with standard function metadata (``__name__``, ``__qualname__``,
     ``__module__``, and ``__doc__``). Calling the wrapper loads and verifies an
     existing cache entry or computes and atomically publishes one on a
@@ -339,7 +339,7 @@ class CachedFunction[**P, R]:
         pathlib.Path
             With the default backend, a path of the form
             ``<directory>/<version>/<call-sha256>.zip``. Without an explicit
-            ``directory``, ``<directory>`` is ``.jafiz/<module>.<qualname>``.
+            ``directory``, ``<directory>`` is ``.stashed/<module>.<qualname>``.
 
         Raises
         ------
@@ -398,7 +398,7 @@ class CachedFunction[**P, R]:
         return self._namespace.info()
 
     def clear(self) -> None:
-        """Remove only jafiz entry files for this function's current version.
+        """Remove only stashed entry files for this function's current version.
 
         Deletes only regular files matching ``<64-hex><backend suffix>`` inside
         ``<directory>/<version>``. Other versions, subdirectories, symbolic
@@ -456,9 +456,9 @@ def cache(
 ) -> CachedFunction[Any, Any] | _CacheDecorator:
     """Persistently memoize a deterministic synchronous Python function on disk.
 
-    Supports bare decoration (``@jafiz.cache``), configured decoration
-    (``@jafiz.cache(...)``), and wrapping an existing callable
-    (``jafiz.cache(f, ...)``). By default entries are ZIP files under
+    Supports bare decoration (``@stashed.cache``), configured decoration
+    (``@stashed.cache(...)``), and wrapping an existing callable
+    (``stashed.cache(f, ...)``). By default entries are ZIP files under
     ``<directory>/<version>/<call-sha256>.zip``.
 
     Parameters
@@ -471,7 +471,7 @@ def cache(
         under ``<directory>/<version>``, so moving or renaming the function
         keeps its cache. Give each independent computation its own directory:
         functions sharing a directory and version share entries. When omitted,
-        defaults to ``.jafiz/<module>.<qualname>``.
+        defaults to ``.stashed/<module>.<qualname>``.
     version : str, default "1"
         Explicit computation revision, restricted to a single safe path
         component matching ``[A-Za-z0-9_][A-Za-z0-9._-]*``. Bump this whenever
@@ -510,8 +510,8 @@ def cache(
     Examples
     --------
     >>> import numpy as np
-    >>> import jafiz
-    >>> @jafiz.cache(directory="results/scale", version="1", ignore=("verbose",))
+    >>> import stashed
+    >>> @stashed.cache(directory="results/scale", version="1", ignore=("verbose",))
     ... def scale(x: np.ndarray, factor: float = 2.0, *, verbose: bool = False):
     ...     return x * factor
     """

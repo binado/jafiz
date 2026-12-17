@@ -1,37 +1,37 @@
 Public API
 ==========
 
-.. module:: jafiz
+.. module:: stashed
 
 Caching
 -------
 
-.. autofunction:: jafiz.cache
+.. autofunction:: stashed.cache
 
-.. autoclass:: jafiz.CachedFunction
+.. autoclass:: stashed.CachedFunction
    :members: __call__, refresh, exists, path, invalidate, cache_info, clear
 
-.. autoclass:: jafiz.CacheInfo
+.. autoclass:: stashed.CacheInfo
 
 Storage backends
 ----------------
 
-.. autoclass:: jafiz.Backend
+.. autoclass:: stashed.Backend
    :members: suffix, validate_result, write_entry, read_entry
 
-.. autoclass:: jafiz.HDF5Backend
+.. autoclass:: stashed.HDF5Backend
 
-.. autoclass:: jafiz.PickleZipBackend
+.. autoclass:: stashed.PickleZipBackend
 
 Exceptions
 ----------
 
-.. autoexception:: jafiz.JafizError
+.. autoexception:: stashed.StashedError
 
-.. autoexception:: jafiz.ValueTypeError
+.. autoexception:: stashed.ValueTypeError
 
-.. autoexception:: jafiz.StorageFormatError
+.. autoexception:: stashed.StorageFormatError
 
-.. autoexception:: jafiz.DigestMismatchError
+.. autoexception:: stashed.DigestMismatchError
 
-.. autoexception:: jafiz.CacheFileNotFoundError
+.. autoexception:: stashed.CacheFileNotFoundError
