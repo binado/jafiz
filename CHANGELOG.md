@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+### Added
+
+- Step-by-step tutorials on iterating on a computation and working with
+  cached results, and a development guide, in the documentation. The README
+  now points to the documentation for details.
+
 ### Changed
 
 - **Breaking change** — Rename the distribution and import from `jafiz` to
@@ -155,7 +163,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ThunkError` exception hierarchy.
 - Typed package (`py.typed`) for Python 3.12 to 3.14.
 
-[Unreleased]: https://github.com/binado/stashed/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/binado/stashed/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/binado/stashed/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/binado/stashed/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/binado/stashed/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/binado/stashed/compare/v0.1.1...v0.2.0
