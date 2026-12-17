@@ -1,11 +1,11 @@
-jafiz
-=====
+stashed
+=======
 
-``jafiz`` provides persistent disk memoization for scientific Python functions.
-Decorate a deterministic function with :func:`jafiz.cache` to hash bound
+``stashed`` provides persistent disk memoization for scientific Python functions.
+Decorate a deterministic function with :func:`stashed.cache` to hash bound
 runtime arguments with length-framed SHA-256. Each result is stored in
 ``<directory>/<version>/<digest>.zip``, where ``directory`` defaults to
-``.jafiz/<module>.<qualname>``.
+``.stashed/<module>.<qualname>``.
 
 Restart a notebook kernel, tweak downstream analysis or plotting code, and run
 everything again to load the saved arrays from disk instead of recomputing
@@ -14,10 +14,10 @@ them:
 .. code-block:: python
 
    import numpy as np
-   import jafiz
+   import stashed
 
 
-   @jafiz.cache
+   @stashed.cache
    def mean_spectrum(signal, *, window=1024):
        frames = signal.reshape(-1, window)
        power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -27,7 +27,7 @@ them:
    signal = np.random.default_rng(42).normal(size=2**20)
    frequency, power = mean_spectrum(signal)
 
-``jafiz`` inspects runtime values rather than type annotations and keeps
+``stashed`` inspects runtime values rather than type annotations and keeps
 NumPy-only workflows free of JAX imports. Optional JAX support persists
 ``jax.Array`` values and typed PRNG keys.
 
@@ -35,7 +35,7 @@ NumPy-only workflows free of JAX imports. Optional JAX support persists
 
    Use a trusted cache directory. The default PickleZip backend loads Python
    pickles, which can execute code. For HDF5 storage or existing ``.h5``
-   entries, install ``jafiz[hdf5]`` and select :class:`jafiz.HDF5Backend`.
+   entries, install ``stashed[hdf5]`` and select :class:`stashed.HDF5Backend`.
    See :doc:`user_guide/storage`.
 
 .. note::
@@ -49,7 +49,7 @@ NumPy-only workflows free of JAX imports. Optional JAX support persists
 Where to start
 --------------
 
-- :doc:`getting_started/index`: install ``jafiz`` and run your first cached
+- :doc:`getting_started/index`: install ``stashed`` and run your first cached
   computation.
 - :doc:`user_guide/index`: learn how caching, value hashing, storage backends,
   optional JAX integration, error handling, and migration from 0.2.x work.

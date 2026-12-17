@@ -8,10 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking change** — Rename the distribution and import from `jafiz` to
+  `stashed`, and `JafizError` to `StashedError`. The default cache directory
+  is now `.stashed`. The repository moves to `binado/stashed`.
 - **Breaking change** — An explicit `directory` now identifies one
   computation. Entries live under `<directory>/<version>/<digest>` without a
   `<module>.<qualname>` level, so moving or renaming a function keeps its
-  cache. Without `directory`, entries go to `.jafiz/<module>.<qualname>`.
+  cache. Without `directory`, entries go to `.stashed/<module>.<qualname>`.
   Functions that shared a root need distinct directories: reusing a directory
   and version shares entries and `clear()`.
 - **Breaking change** — The call digest no longer includes the function
@@ -152,9 +155,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ThunkError` exception hierarchy.
 - Typed package (`py.typed`) for Python 3.12 to 3.14.
 
-[Unreleased]: https://github.com/binado/jafiz/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/binado/jafiz/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/binado/jafiz/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/binado/jafiz/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/binado/jafiz/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/binado/jafiz/releases/tag/v0.1.0
+[Unreleased]: https://github.com/binado/stashed/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/binado/stashed/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/binado/stashed/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/binado/stashed/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/binado/stashed/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/binado/stashed/releases/tag/v0.1.0

@@ -1,5 +1,5 @@
 [project]
-name = "jafiz"
+name = "stashed"
 version = "0.4.0"
 description = "Persistent disk memoization for scientific Python functions"
 readme = "README.md"
@@ -28,9 +28,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/binado/jafiz"
-Repository = "https://github.com/binado/jafiz.git"
-Issues = "https://github.com/binado/jafiz/issues"
+Homepage = "https://github.com/binado/stashed"
+Repository = "https://github.com/binado/stashed.git"
+Issues = "https://github.com/binado/stashed/issues"
 Documentation = "https://thunk.readthedocs.io/en/latest/"
 
 [project.optional-dependencies]

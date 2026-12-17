@@ -15,7 +15,7 @@ from ._digest import Hasher
 from ._errors import (
     CacheFileNotFoundError,
     DigestMismatchError,
-    JafizError,
+    StashedError,
     StorageFormatError,
     ValueTypeError,
 )
@@ -412,7 +412,7 @@ def read_entry(path: Path, expected_argument_digest: str) -> Any:
     with file:
         try:
             host_value = reader.read(file, path, expected_argument_digest)
-        except JafizError:
+        except StashedError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
             raise StorageFormatError(

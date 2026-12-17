@@ -7,7 +7,7 @@ backends use the same argument digest and publish entries atomically.
 PickleZip for trusted caches
 ----------------------------
 
-Use :class:`jafiz.PickleZipBackend` for results such as named tuples or
+Use :class:`stashed.PickleZipBackend` for results such as named tuples or
 dataclasses containing arrays. Define the class at module scope so Python
 can find it when loading the entry in a new session.
 
@@ -16,7 +16,7 @@ can find it when loading the entry in a new session.
    from typing import NamedTuple
 
    import numpy as np
-   import jafiz
+   import stashed
 
 
    class Stats(NamedTuple):
@@ -24,7 +24,7 @@ can find it when loading the entry in a new session.
        samples: np.ndarray
 
 
-   @jafiz.cache
+   @stashed.cache
    def summarize(x: np.ndarray) -> Stats:
        return Stats(float(x.mean()), x)
 
@@ -43,9 +43,9 @@ keeps the same call digest and selects a different file suffix.
 Custom backends
 ---------------
 
-Pass a :class:`jafiz.Backend` instance to ``@jafiz.cache(backend=...)``.
+Pass a :class:`stashed.Backend` instance to ``@stashed.cache(backend=...)``.
 The backend chooses the result
-types and file format. Argument hashing and atomic replacement stay in jafiz.
+types and file format. Argument hashing and atomic replacement stay in stashed.
 
 Choose a unique suffix such as ``.data.zip`` for each incompatible format.
 The suffix starts with a dot followed by an ASCII letter or digit, then
@@ -57,8 +57,8 @@ The backend can validate results before directory creation. Its writer receives
 an existing temporary file with a ``.tmp`` suffix. Write to that exact path
 and close it before returning. The reader should check the argument digest
 and payload integrity on every hit. It must raise
-:exc:`~jafiz.CacheFileNotFoundError` only when the entry file is missing, which
-``jafiz`` treats as a cache miss. Any other exception, including a plain
+:exc:`~stashed.CacheFileNotFoundError` only when the entry file is missing, which
+``stashed`` treats as a cache miss. Any other exception, including a plain
 ``FileNotFoundError``, propagates. Pass an instance rather than the class. A
 backend lacking ``validate_result``, ``write_entry``, ``read_entry`` or a string
 ``suffix`` raises ``TypeError`` when the decorator is applied. Only use backends whose loading behavior
@@ -75,24 +75,24 @@ The layout is shown below. HDF5 uses the same path with a ``.h5`` suffix.
 
 An explicit ``directory`` identifies the computation, so moving or renaming
 the function keeps its entries. Without one, ``directory`` defaults to
-``.jafiz/<module>.<qualname>``. For example, a function ``mean_spectrum``
+``.stashed/<module>.<qualname>``. For example, a function ``mean_spectrum``
 defined in a notebook or script (``__main__``) with default options writes to:
 
 .. code-block:: text
 
-   .jafiz/__main__.mean_spectrum/1/<64-hex-digest>.zip
+   .stashed/__main__.mean_spectrum/1/<64-hex-digest>.zip
 
 Functions imported from a module use that module's full dotted name, such as
-``.jafiz/mypkg.analysis.mean_spectrum/1/<digest>.zip``. Moving such a function
+``.stashed/mypkg.analysis.mean_spectrum/1/<digest>.zip``. Moving such a function
 to another module changes its default directory and starts a cold cache.
 
-Add ``.jafiz/`` (or your configured ``directory``) to ``.gitignore`` so local
+Add ``.stashed/`` (or your configured ``directory``) to ``.gitignore`` so local
 caches stay out of version control.
 
 Invalidation and lifecycle
 --------------------------
 
-``jafiz`` intentionally keeps invalidation explicit and predictable:
+``stashed`` intentionally keeps invalidation explicit and predictable:
 
 - **You own invalidation.** Bump ``version`` whenever the function body,
   closure state, library dependencies, or external data change in a way that
@@ -108,7 +108,7 @@ Invalidation and lifecycle
   Use distinct directories or import uniquely named functions from modules.
   The same caution applies to separate closures sharing a qualified name.
 - **Version retention and ``clear()``.** Old version directories remain on disk
-  until you remove them. Calling :meth:`~jafiz.CachedFunction.clear` deletes
+  until you remove them. Calling :meth:`~stashed.CachedFunction.clear` deletes
   only regular files matching ``<64-hex><backend suffix>`` inside the *current*
   version directory; other versions, subdirectories,
   symbolic links, and unrelated files (such as notes or custom ``.h5`` files)
@@ -117,8 +117,8 @@ Invalidation and lifecycle
 Single-entry HDF5 format
 ------------------------
 
-To keep using existing ``.h5`` entries, install ``jafiz[hdf5]`` and use
-``@jafiz.cache(backend=jafiz.HDF5Backend())`` with the original directory
+To keep using existing ``.h5`` entries, install ``stashed[hdf5]`` and use
+``@stashed.cache(backend=stashed.HDF5Backend())`` with the original directory
 and version. The default backend ignores these entries and creates a new
 ``.zip`` file on a miss. Neither backend migrates or clears the other's files.
 
@@ -167,9 +167,9 @@ Inside ``/result``:
 Atomic publication
 ------------------
 
-On a cache miss or :meth:`~jafiz.CachedFunction.refresh`:
+On a cache miss or :meth:`~stashed.CachedFunction.refresh`:
 
-1. ``jafiz`` executes the function. HDF5 validates result types up front.
+1. ``stashed`` executes the function. HDF5 validates result types up front.
    PickleZip checks picklability during serialization.
 2. The backend writes the result to a hidden temporary file in the target
    version directory.
@@ -186,18 +186,18 @@ An in-progress computation can recreate an entry after ``invalidate()`` or
 Integrity and filesystem safety
 -------------------------------
 
-Before loading, ``jafiz`` rejects symbolic links at the version and entry
+Before loading, ``stashed`` rejects symbolic links at the version and entry
 paths, and at the ``<module>.<qualname>`` level of a default directory. An
 explicit ``directory`` may itself be a symbolic link. A regular entry file is
 required. Both built-in backends check the format version and argument digest.
 
 The argument digest covers only the call. An entry copied from another
 directory or version for an equivalent call has a matching digest and loads as
-a hit, so ``jafiz`` cannot detect it. Keep independent computations in
+a hit, so ``stashed`` cannot detect it. Keep independent computations in
 separate directories and do not copy entries between them. PickleZip checks the ZIP
 member's CRC-32. HDF5 verifies hard links and compares the SHA-256 of the
 restored result tree against ``result_digest``.
 
-Both :meth:`~jafiz.CachedFunction.clear` and :meth:`~jafiz.CachedFunction.cache_info`
+Both :meth:`~stashed.CachedFunction.clear` and :meth:`~stashed.CachedFunction.cache_info`
 verify that the resolved version directory stays directly beneath the
 cache directory before scanning it. Both skip symbolic links and unrelated files.

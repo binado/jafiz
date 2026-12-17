@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from jafiz._atomic import atomic_write
+from stashed._atomic import atomic_write
 
 
 def test_new_file_uses_creation_permissions(

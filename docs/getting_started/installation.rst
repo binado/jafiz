@@ -1,35 +1,35 @@
 Installation
 ============
 
-Install ``jafiz`` from PyPI with ``uv`` or ``pip``:
+Install ``stashed`` from PyPI with ``uv`` or ``pip``:
 
 .. code-block:: console
 
-   $ uv add jafiz
+   $ uv add stashed
    # or
-   $ pip install jafiz
+   $ pip install stashed
 
-``jafiz`` requires Python 3.12 or newer and installs NumPy automatically.
+``stashed`` requires Python 3.12 or newer and installs NumPy automatically.
 The default PickleZip backend uses the Python standard library.
 
 Optional HDF5 support
 ---------------------
 
-To use :class:`jafiz.HDF5Backend` or read existing ``.h5`` entries, install
+To use :class:`stashed.HDF5Backend` or read existing ``.h5`` entries, install
 the ``hdf5`` extra and select the backend in your decorator.
 
 .. code-block:: console
 
-   $ uv add 'jafiz[hdf5]'
+   $ uv add 'stashed[hdf5]'
    # or
-   $ pip install 'jafiz[hdf5]'
+   $ pip install 'stashed[hdf5]'
 
 .. code-block:: python
 
-   import jafiz
+   import stashed
 
 
-   @jafiz.cache(backend=jafiz.HDF5Backend())
+   @stashed.cache(backend=stashed.HDF5Backend())
    def square(x):
        return x * x
 
@@ -41,13 +41,13 @@ newer), install the ``jax`` extra:
 
 .. code-block:: console
 
-   $ uv add 'jafiz[jax]'
+   $ uv add 'stashed[jax]'
    # or
-   $ pip install 'jafiz[jax]'
+   $ pip install 'stashed[jax]'
 
 For GPU or TPU support, install the matching JAX build from the
 `JAX installation guide <https://docs.jax.dev/en/latest/installation.html>`_.
-Importing ``jafiz`` or caching NumPy-only functions never imports JAX.
+Importing ``stashed`` or caching NumPy-only functions never imports JAX.
 
 Building the documentation
 --------------------------

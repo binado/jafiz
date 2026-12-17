@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from helper_funcs import Population, spectra
 
-import jafiz
+import stashed
 
 TESTS = Path(__file__).parent
 
@@ -35,13 +35,13 @@ def test_numpy_usage_does_not_import_jax(tmp_path: Path) -> None:
         class NoJax(importlib.abc.MetaPathFinder):
             def find_spec(self, fullname, path=None, target=None):
                 if fullname == "jax" or fullname.startswith("jax."):
-                    raise AssertionError("jafiz imported JAX")
+                    raise AssertionError("stashed imported JAX")
 
         sys.meta_path.insert(0, NoJax())
         import numpy as np
-        import jafiz
+        import stashed
 
-        @jafiz.cache(directory={str(tmp_path)!r})
+        @stashed.cache(directory={str(tmp_path)!r})
         def scale(x: np.ndarray, factor: int = 2) -> np.ndarray:
             return x * factor
 
@@ -57,11 +57,11 @@ def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
         f"""
         import os
         import numpy as np
-        import jafiz
+        import stashed
 
         os.chdir({str(tmp_path)!r})
 
-        @jafiz.cache
+        @stashed.cache
         def mean_spectrum(signal, *, window=1024):
             frames = signal.reshape(-1, window)
             power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -72,7 +72,7 @@ def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
         path = mean_spectrum.path(signal)
         assert path.parent.name == "1"
         assert path.parent.parent.name == "__main__.mean_spectrum"
-        assert path.parent.parent.parent.name == ".jafiz"
+        assert path.parent.parent.parent.name == ".stashed"
         assert path.is_file()
         print(frequency.shape, power.shape, f"{{frequency.sum():.12g}}", f"{{power.sum():.12g}}")
         """,
@@ -82,11 +82,11 @@ def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
         f"""
         import os
         import numpy as np
-        import jafiz
+        import stashed
 
         os.chdir({str(tmp_path)!r})
 
-        @jafiz.cache
+        @stashed.cache
         def mean_spectrum(signal, *, window=1024):
             raise AssertionError("body should not execute on cache hit")
 
@@ -101,7 +101,7 @@ def test_notebook_restart_across_hash_seeds(tmp_path: Path) -> None:
 
 
 def test_imported_function_and_dataclass_input_across_processes(tmp_path: Path) -> None:
-    cached = jafiz.cache(spectra, directory=tmp_path, ignore=("workers",))
+    cached = stashed.cache(spectra, directory=tmp_path, ignore=("workers",))
     pop = Population(np.ones((2, 3)), ["a", "b"], 2.0)
     seeds = np.arange(4.0)
     expected = cached(seeds, pop, bins=7, workers=4)
@@ -109,10 +109,10 @@ def test_imported_function_and_dataclass_input_across_processes(tmp_path: Path) 
     out = run_fresh(
         f"""
         import numpy as np
-        import jafiz
+        import stashed
         from helper_funcs import Population, spectra
 
-        cached = jafiz.cache(spectra, directory={str(tmp_path)!r}, ignore=("workers",))
+        cached = stashed.cache(spectra, directory={str(tmp_path)!r}, ignore=("workers",))
         pop = Population(np.ones((2, 3)), ["a", "b"], 2.0)
         seeds = np.arange(4.0)
         assert cached.exists(seeds, pop, bins=7, workers=99)
@@ -129,18 +129,18 @@ def test_default_cache_without_h5py(tmp_path: Path) -> None:
         import sys
         sys.modules["h5py"] = None
 
-        import jafiz
+        import stashed
 
-        @jafiz.cache(directory={str(tmp_path)!r})
+        @stashed.cache(directory={str(tmp_path)!r})
         def compute():
             return 42
 
         assert compute() == compute() == 42
         assert compute.path().suffix == ".zip"
         try:
-            jafiz.HDF5Backend()
+            stashed.HDF5Backend()
         except ImportError as exc:
-            assert "jafiz[hdf5]" in str(exc)
+            assert "stashed[hdf5]" in str(exc)
         else:
             raise AssertionError("HDF5Backend should require h5py")
     """)

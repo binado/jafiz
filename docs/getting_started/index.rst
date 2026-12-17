@@ -1,7 +1,7 @@
 Get started
 ===========
 
-Install ``jafiz`` and cache your first scientific computation on disk.
+Install ``stashed`` and cache your first scientific computation on disk.
 
 .. toctree::
    :maxdepth: 1

@@ -8,6 +8,7 @@ build/
 .ruff_cache/
 .thunk/
 .jafiz/
+.stashed/
 docs/_build/
 .claude/settings.local.json
 *.md

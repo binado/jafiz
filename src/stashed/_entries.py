@@ -53,7 +53,7 @@ class CacheNamespace:
             for name in ("validate_result", "write_entry", "read_entry")
         ):
             raise TypeError(
-                "backend must be an instance implementing jafiz.Backend, "
+                "backend must be an instance implementing stashed.Backend, "
                 f"got {backend!r}"
             )
         suffix = backend.suffix
@@ -74,7 +74,7 @@ class CacheNamespace:
 
     def _check_directory_links(self) -> None:
         # A directory the user supplied may be a symbolic link. Directories
-        # jafiz creates below it may not.
+        # stashed creates below it may not.
         managed = [self._version_dir]
         if self.name is not None:
             managed.append(self.directory)

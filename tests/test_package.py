@@ -1,10 +1,10 @@
-import jafiz
-from jafiz import __version__
+import stashed
+from stashed import __version__
 
 
 def test_version_and_exports() -> None:
     assert __version__ == "0.4.0"
-    assert set(jafiz.__all__) == {
+    assert set(stashed.__all__) == {
         "Backend",
         "CacheFileNotFoundError",
         "CachedFunction",
@@ -13,7 +13,7 @@ def test_version_and_exports() -> None:
         "HDF5Backend",
         "PickleZipBackend",
         "StorageFormatError",
-        "JafizError",
+        "StashedError",
         "ValueTypeError",
         "__version__",
         "cache",

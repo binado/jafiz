@@ -1,4 +1,4 @@
-# jafiz
+# stashed
 
 *Já fiz* means “I already did it” in Portuguese.
 
@@ -10,29 +10,29 @@ Full user guides and the API reference are available on
 ## Installation
 
 ```console
-uv add jafiz
+uv add stashed
 # or
-pip install jafiz
+pip install stashed
 ```
 
-The base package requires NumPy. Install `jafiz[hdf5]` to use HDF5.
+The base package requires NumPy. Install `stashed[hdf5]` to use HDF5.
 **Use a trusted cache directory.** The default backend loads pickles, which
 can execute code.
 
 ## Quick start
 
-Decorate an expensive deterministic computation with `@jafiz.cache`. Restart the
+Decorate an expensive deterministic computation with `@stashed.cache`. Restart the
 notebook kernel, tweak downstream plotting code, and run all cells again to load
 the saved arrays from disk instead of recomputing them:
 
 ```python
 import matplotlib.pyplot as plt
 import numpy as np
-import jafiz
+import stashed
 
 
 # Cell 1
-@jafiz.cache
+@stashed.cache
 def mean_spectrum(signal, *, window=1024):
     frames = signal.reshape(-1, window)
     power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -59,13 +59,13 @@ function.
 
 ## API
 
-`jafiz.cache` supports bare decoration (`@jafiz.cache`), configured decoration
-(`@jafiz.cache(...)`), and wrapping an existing function (`jafiz.cache(f, ...)`).
+`stashed.cache` supports bare decoration (`@stashed.cache`), configured decoration
+(`@stashed.cache(...)`), and wrapping an existing function (`stashed.cache(f, ...)`).
 All three return a typed `CachedFunction[P, R]` that preserves `__wrapped__` and
 function metadata.
 
 ```python
-@jafiz.cache(directory="results/simulate", version="2", ignore=("workers", "verbose"))
+@stashed.cache(directory="results/simulate", version="2", ignore=("workers", "verbose"))
 def simulate(x, *, seed=42, workers=4, verbose=False): ...
 
 
@@ -82,7 +82,7 @@ simulate.clear()
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `directory` | `.jafiz/<module>.<qualname>` | Directory for one computation (`str` or path-like). Functions sharing a directory and version share entries. |
+| `directory` | `.stashed/<module>.<qualname>` | Directory for one computation (`str` or path-like). Functions sharing a directory and version share entries. |
 | `version` | `"1"` | Explicit computation revision, a single safe path component. |
 | `ignore` | `()` | Parameter names excluded from the cache key; still passed to the function. |
 
@@ -96,7 +96,7 @@ simulate.clear()
 | `f.path(*args, **kwargs) -> Path` | Derive the entry path without filesystem access or execution. |
 | `f.invalidate(*args, **kwargs) -> bool` | Delete one entry without reading it. Return `True` if removed and `False` if absent. |
 | `f.cache_info() -> CacheInfo` | Count regular entry files and sum their sizes (`entries`, `size_bytes`) for this function's current version without reading their contents. |
-| `f.clear() -> None` | Remove only jafiz entry files for this function's current version. |
+| `f.clear() -> None` | Remove only stashed entry files for this function's current version. |
 
 Cache controls never consume keyword arguments from the wrapped call, even if
 the wrapped function defines parameters named `self`, `directory`, `version`,
@@ -108,10 +108,10 @@ names (not lambdas, generators, async functions, classes, bound methods, or
 ## Cache layout and invalidation
 
 Entries are stored under `<directory>/<version>/<call-sha256>.zip`. Without an
-explicit `directory`, jafiz uses `.jafiz/<module>.<qualname>`:
+explicit `directory`, stashed uses `.stashed/<module>.<qualname>`:
 
 ```text
-.jafiz/__main__.mean_spectrum/1/<digest>.zip    # default
+.stashed/__main__.mean_spectrum/1/<digest>.zip    # default
 results/simulate/2/<digest>.zip                 # directory="results/simulate", version="2"
 ```
 
@@ -134,14 +134,14 @@ A default directory changes with the function's module or name.
   and preserves other versions and unrelated files.
 - **Concurrency.** Concurrent misses can run the same function more than once.
   The last successful atomic replacement wins.
-- **Git.** Add `.jafiz/` to `.gitignore` so local caches stay out of version
+- **Git.** Add `.stashed/` to `.gitignore` so local caches stay out of version
   control.
 
 ## Storage backends
 
-The default `jafiz.PickleZipBackend()` accepts picklable results, including
+The default `stashed.PickleZipBackend()` accepts picklable results, including
 dataclasses and named tuples. It stores the entire result
-in one uncompressed ZIP member using pickle protocol 5. On a cache hit, jafiz reads
+in one uncompressed ZIP member using pickle protocol 5. On a cache hit, stashed reads
 the full member into memory and verifies its CRC-32 checksum before unpickling.
 Missing result classes and exceptions such as `ValueError` or `RuntimeError`
 from restoration hooks propagate without recomputing the result.
@@ -153,7 +153,7 @@ sessions and bump `version` when their definitions become incompatible.
 from dataclasses import dataclass
 
 import numpy as np
-import jafiz
+import stashed
 
 
 @dataclass
@@ -162,20 +162,20 @@ class Summary:
     samples: np.ndarray
 
 
-@jafiz.cache
+@stashed.cache
 def summarize(x: np.ndarray) -> Summary:
     return Summary(float(x.mean()), x)
 ```
 
-**To reuse existing HDF5 entries**, run `uv add 'jafiz[hdf5]'` and use
-`@jafiz.cache(backend=jafiz.HDF5Backend())` with the same directory and
+**To reuse existing HDF5 entries**, run `uv add 'stashed[hdf5]'` and use
+`@stashed.cache(backend=stashed.HDF5Backend())` with the same directory and
 version. The default ignores existing `.h5` files and computes a new `.zip`
 entry on the first call. No automatic migration takes place.
 
 The backend controls result storage. Argument hashing and atomic writes
 are shared. HDF5 (`.h5`) and PickleZip (`.zip`) can coexist in one cache.
 `cache_info()` and `clear()` only see the selected backend's suffix.
-Custom backends implement [`jafiz.Backend`](https://thunk.readthedocs.io/en/latest/reference/api.html#jafiz.Backend).
+Custom backends implement [`stashed.Backend`](https://thunk.readthedocs.io/en/latest/reference/api.html#stashed.Backend).
 
 ## Supported values, hashing, and storage costs
 
@@ -197,7 +197,7 @@ supported.
 | Dataclass instances | Yes (module, qualname, and fields) | Unsupported (`ValueTypeError`) |
 | NumPy numeric and boolean scalars (`biufc`) | Yes (distinct from Python scalars and 0-D arrays) | Yes (dtype preserved) |
 | NumPy arrays (`biufcUS` dtypes) | Yes (layout and endianness normalized) | Yes |
-| JAX arrays and typed PRNG keys | Yes (optional `jafiz[jax]`) | Yes |
+| JAX arrays and typed PRNG keys | Yes (optional `stashed[jax]`) | Yes |
 
 - **Storage and compute costs.** Each backend writes one file per entry.
   PickleZip checks CRC-32 on read. HDF5 verifies a SHA-256 result digest.
@@ -219,22 +219,22 @@ supported.
 Install the optional integration (JAX 0.11.2 or newer):
 
 ```console
-uv add 'jafiz[jax]'
+uv add 'stashed[jax]'
 # or
-pip install 'jafiz[jax]'
+pip install 'stashed[jax]'
 ```
 
 NumPy arrays, JAX arrays, and typed PRNG keys are detected from runtime values,
-including inside nested containers and dataclass inputs. Importing `jafiz` or
+including inside nested containers and dataclass inputs. Importing `stashed` or
 caching NumPy-only functions never imports JAX.
 
 ```python
 import jax
 import jax.numpy as jnp
-import jafiz
+import stashed
 
 
-@jafiz.cache
+@stashed.cache
 @jax.jit
 def simulate(x: jax.Array, key: jax.Array, *, scale: float = 0.1) -> jax.Array:
     return x + scale * jax.random.normal(key, x.shape, dtype=x.dtype)
@@ -252,7 +252,7 @@ result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
   `float16/32/64`, and `complex64/128`. Extended dtypes such as `bfloat16` and
   `float8` are rejected. Loading `int64`, `uint64`, `float64`, or `complex128`
   requires `JAX_ENABLE_X64=1` or `jax.config.update("jax_enable_x64", True)`;
-  `jafiz` raises `ValueTypeError` instead of narrowing.
+  `stashed` raises `ValueTypeError` instead of narrowing.
 - Supported typed PRNG keys: `threefry2x32`, `threefry4x32`, `philox2x32`,
   `philox4x32`, `rbg`, and `unsafe_rbg` (including batched and empty arrays).
   Restoration uses the stored implementation regardless of JAX's current
@@ -262,17 +262,21 @@ result restoration to JAX, which may narrow 64-bit values if X64 is disabled.
   and non-addressable arrays are rejected with an argument or nested path.
   Loading places arrays on JAX's default device without restoring sharding.
 
-## Migrating from thunk
+## Migrating from jafiz or thunk
 
-Replace the `thunk` dependency and imports with `jafiz`. If you catch
-`ThunkError`, use `JafizError`. The default cache directory is now `.jafiz`.
+The package was published as `jafiz` up to 0.4.0. Replace the `jafiz`
+dependency and imports with `stashed` and `JafizError` with `StashedError`.
+The default cache directory changed from `.jafiz` to `.stashed`.
+
+Replace the `thunk` dependency and imports with `stashed`. If you catch
+`ThunkError`, use `StashedError`. The default cache directory is now `.stashed`.
 Caches written by thunk use the old layout and digests, so expect one cold run.
 
 ### Migration from 0.2.x
 
 | 0.2.x workflow | Replacement |
 | --- | --- |
-| `thunk.cache(f, outdir="results/sim-v2")` | `jafiz.cache(f, directory="results/sim", version="2")` |
+| `thunk.cache(f, outdir="results/sim-v2")` | `stashed.cache(f, directory="results/sim", version="2")` |
 | `thunk.cache(f, outdir=..., refresh=True)` | Call `f.refresh(...)` for each forced recomputation |
 | `Annotated[..., thunk.Skip()]` | `ignore=("parameter_name",)` |
 | `thunk.fn(f).flatten(...)` followed by `cached(...)` | Call the decorated function directly |
