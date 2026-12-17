@@ -104,6 +104,10 @@ caches stay out of version control.
 Next steps
 ----------
 
+- :doc:`/tutorials/iterating` grows this example over several sessions,
+  including version bumps and recovery from damaged entries.
+- :doc:`/tutorials/results` covers named tuples, dataclasses, and choosing a
+  storage backend.
 - :doc:`/user_guide/caching` covers all decorator forms, target rules, and
   static typing.
 - :doc:`/user_guide/values` details every supported input and output type and

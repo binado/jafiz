@@ -8,7 +8,7 @@ to `.stashed/<module>.<qualname>`. The digest excludes directory and version. Th
 default `PickleZipBackend` writes `.zip` files and unpickles on load, so cache
 directories must be trusted. The optional `HDF5Backend` (`stashed[hdf5]`) writes
 `.h5` files without pickle.
-See `README.md` for the user-facing workflow and contract.
+See `docs/` (tutorials and user guide) for the user-facing workflow and contract.
 
 ## Commands
 
